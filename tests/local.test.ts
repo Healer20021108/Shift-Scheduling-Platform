@@ -17,9 +17,9 @@ describe('試用版（瀏覽器資料庫）', () => {
     const b = createLocalBackend(SQL, null);
     const stores = (await b.handle('GET', '/stores')).data as Store[];
     expect(stores[0].name).toBe('示範門市');
-    expect(stores[0].settings.auto.together.length).toBe(1);
+    expect(stores[0].settings.auto.openSkill).toBe('訂貨');
     const emps = (await b.handle('GET', '/stores/1/employees')).data as Employee[];
-    expect(emps.length).toBe(11);
+    expect(emps.map((e) => e.nameEn).slice(0, 3)).toEqual(['Wayne', 'Emily', 'Kelly']);
     expect((await b.handle('GET', '/auth/status')).data).toEqual({ authRequired: false, canEdit: true });
     expect((await b.handle('GET', '/nope')).status).toBe(404);
     // 驗證錯誤一樣回 400 和中文訊息

@@ -372,8 +372,8 @@ function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote }: 
               <tr key={emp.id} className={emp.active ? '' : 'inactive'}>
                 <th className="sticky-col emp-cell">
                   <div className="emp-name">
-                    {emp.nameZh}
-                    {emp.nameEn && <span> {emp.nameEn}</span>}
+                    {emp.nameZh || emp.nameEn}
+                    {emp.nameZh && emp.nameEn && <span> {emp.nameEn}</span>}
                   </div>
                   <div className="emp-sub">
                     {emp.position}

@@ -84,8 +84,8 @@ export function EmployeesView() {
             <li key={emp.id} className={`card emp-row${emp.active ? '' : ' inactive'}`}>
               <div className="er-main">
                 <div className="emp-name">
-                  {emp.nameZh}
-                  {emp.nameEn && <span> {emp.nameEn}</span>}
+                  {emp.nameZh || emp.nameEn}
+                  {emp.nameZh && emp.nameEn && <span> {emp.nameEn}</span>}
                   {emp.employmentType === 'FT' && <span className="badge">正職</span>}
                   {!emp.active && <span className="badge muted">已停用</span>}
                 </div>

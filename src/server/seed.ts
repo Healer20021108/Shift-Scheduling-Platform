@@ -3,22 +3,22 @@ import { defaultSettings, type DayAvailability, type Employee, type EntryInput }
 import type { Repo } from './db';
 
 /**
- * 示範資料：依照門市實際使用的週班表格式（一週 11 位夥伴、外派、外店支援、休息與工作分配）。
- * 人名與店名皆為虛構。
+ * 示範資料：依照門市實際使用的週班表（一週 11 位夥伴、外派、外店支援、休息與工作分配）。
+ * 員工用英文代稱；店名為虛構。職級依班表上誰負責交班推測，員工編號、到職日、個別時薪留空。
  */
-const DEMO_EMPLOYEES = [
-  { code: '10000011', hireDate: '2026-12-01', position: 'PT時薪人員', nameZh: '王立宏', nameEn: 'Leo', employmentType: 'PT', hourlyWage: 196 },
-  { code: '10000001', hireDate: '2019-01-14', position: '店副經理', nameZh: '林雅婷', nameEn: 'Grace', employmentType: 'FT', hourlyWage: null },
-  { code: '10000006', hireDate: '2025-03-10', position: 'PT時薪人員', nameZh: '陳佳穎', nameEn: 'Vivian', employmentType: 'PT', hourlyWage: 196 },
-  { code: '10000004', hireDate: '2024-05-20', position: 'PT值班經理', nameZh: '吳承恩', nameEn: 'Ethan', employmentType: 'PT', hourlyWage: 205 },
-  { code: '10000002', hireDate: '2023-02-24', position: 'PT值班經理', nameZh: '蔡宜庭', nameEn: 'Ivy', employmentType: 'PT', hourlyWage: 210 },
-  { code: '10000003', hireDate: '2023-06-02', position: 'PT值班經理', nameZh: '謝欣怡', nameEn: 'Cindy', employmentType: 'PT', hourlyWage: 205 },
-  { code: '10000009', hireDate: '2026-07-01', position: 'PT時薪人員', nameZh: '黃子晴', nameEn: 'Zoe', employmentType: 'PT', hourlyWage: 196 },
-  { code: '10000008', hireDate: '2026-02-18', position: 'PT時薪人員', nameZh: '劉冠宇', nameEn: 'Kevin', employmentType: 'PT', hourlyWage: 196 },
-  { code: '10000005', hireDate: '2024-09-09', position: 'PT值班經理', nameZh: '張詩涵', nameEn: 'Sandy', employmentType: 'PT', hourlyWage: 205 },
-  { code: '10000007', hireDate: '2025-01-06', position: 'PT時薪人員', nameZh: '許志豪', nameEn: 'Ryan', employmentType: 'PT', hourlyWage: 196 },
-  { code: '10000010', hireDate: '2026-10-01', position: 'PT值班經理', nameZh: '周品妤', nameEn: 'Penny', employmentType: 'PT', hourlyWage: 205 },
-] as const;
+const DEMO_STAFF: [nameEn: string, position: string, type: 'FT' | 'PT'][] = [
+  ['Wayne', 'PT時薪人員', 'PT'],
+  ['Emily', '正職人員', 'FT'],
+  ['Kelly', 'PT時薪人員', 'PT'],
+  ['Andrew', 'PT值班經理', 'PT'],
+  ['Isa', 'PT值班經理', 'PT'],
+  ['Kiki', 'PT值班經理', 'PT'],
+  ['Tiffany', 'PT時薪人員', 'PT'],
+  ['Ricardo', 'PT時薪人員', 'PT'],
+  ['Jenna', 'PT值班經理', 'PT'],
+  ['Theo', 'PT時薪人員', 'PT'],
+  ['Joanna', 'PT值班經理', 'PT'],
+];
 
 const ANY: DayAvailability = { kind: 'any', from: null, to: null };
 const NONE: DayAvailability = { kind: 'none', from: null, to: null };
@@ -28,7 +28,7 @@ const week = (off: number[], from: number | null = null, to: number | null = nul
 
 /** 示範用的自動排班設定（依序對應 DEMO_EMPLOYEES，依班表上的畫休與上班時段整理） */
 const DEMO_AUTO: Partial<Employee>[] = [
-  { canOpen: false, canClose: false, maxWeeklyHours: 12 }, // 新人，跟著 Grace 上班
+  { maxWeeklyHours: 8 },
   { skills: ['值班', '清帳', '訂貨'] },
   { canOpen: false, maxWeeklyHours: 16, availability: week([2, 5, 6], 13.5) },
   { skills: ['值班', '訂貨'], canClose: false, maxWeeklyHours: 16, availability: week([1, 4, 6], null, 16) },
@@ -63,13 +63,13 @@ const DEMO_WEEK: Cell[][] = [
 
 const KEY_NOTE = '早班訂貨、確認備品；早晚班下班前整理備品';
 const DAY_NOTES: { keyNote: string; breakNote: string; tasks: string }[] = [
-  { keyNote: KEY_NOTE, breakNote: 'Grace 14:00 休', tasks: 'Grace 訂甜甜圈／備品；Vivian 換錢' },
-  { keyNote: KEY_NOTE, breakNote: 'Grace 14:00 休', tasks: 'Grace 訂甜甜圈／備品；Penny 換錢' },
-  { keyNote: KEY_NOTE, breakNote: 'Ethan 14:00 休', tasks: 'Ethan 訂甜甜圈／備品；Cindy 換錢' },
-  { keyNote: KEY_NOTE, breakNote: 'Grace 14:00 休', tasks: 'Grace 訂甜甜圈／備品；Sandy 換錢' },
-  { keyNote: '', breakNote: 'Grace 17:30 休', tasks: 'Ivy 訂甜甜圈；Grace 換錢' },
-  { keyNote: '', breakNote: 'Ethan 14:00 休、Amy 16:30 休', tasks: 'Ethan 訂甜甜圈；Grace 換錢' },
-  { keyNote: KEY_NOTE, breakNote: 'Ivy 14:00 休、Zoe 16:30 休', tasks: 'Ivy 訂甜甜圈／備品；Penny 換錢' },
+  { keyNote: KEY_NOTE, breakNote: 'Emily 14:00 休', tasks: 'Emily 訂甜甜圈／備品；Kelly 換錢' },
+  { keyNote: KEY_NOTE, breakNote: 'Emily 14:00 休', tasks: 'Emily 訂甜甜圈／備品；Joanna 換錢' },
+  { keyNote: KEY_NOTE, breakNote: 'Andrew 14:00 休', tasks: 'Andrew 訂甜甜圈／備品；Kiki 換錢' },
+  { keyNote: KEY_NOTE, breakNote: 'Emily 14:00 休', tasks: 'Emily 訂甜甜圈／備品；Jenna 換錢' },
+  { keyNote: '', breakNote: 'Emily 17:30 休', tasks: 'Isa 訂甜甜圈；Emily 換錢' },
+  { keyNote: '', breakNote: 'Andrew 14:00 休、Andy 16:30 休', tasks: 'Andrew 訂甜甜圈；Emily 換錢' },
+  { keyNote: KEY_NOTE, breakNote: 'Isa 14:00 休、Tiffany 16:30 休', tasks: 'Isa 訂甜甜圈／備品；Joanna 換錢' },
 ];
 
 const REMARKS =
@@ -115,9 +115,15 @@ export function seedIfEmpty(repo: Repo, withDemo: boolean): void {
   const store = repo.createStore('示範門市', settings);
 
   repo.tx(() => {
-    const employees = DEMO_EMPLOYEES.map((e, i) =>
+    const employees = DEMO_STAFF.map(([nameEn, position, employmentType], i) =>
       repo.saveEmployee({
-        ...e,
+        code: '',
+        nameZh: '',
+        nameEn,
+        hireDate: null,
+        position,
+        employmentType,
+        hourlyWage: null,
         storeId: store.id,
         active: true,
         sortOrder: i + 1,
@@ -131,22 +137,11 @@ export function seedIfEmpty(repo: Repo, withDemo: boolean): void {
         ...DEMO_AUTO[i],
       }),
     );
-    const id = (nameEn: string) => employees.find((e) => e.nameEn === nameEn)!.id;
-    // 示範：Vivian 和 Cindy 不排在同一時段；新人 Leo 跟著 Grace 上班；Zoe 和 Cindy 一起休假
-    repo.updateStore(store.id, store.name, {
-      ...settings,
-      auto: {
-        ...settings.auto,
-        conflicts: [{ a: id('Vivian'), b: id('Cindy') }],
-        together: [{ a: id('Grace'), b: id('Leo') }],
-        offTogether: [{ a: id('Zoe'), b: id('Cindy') }],
-      },
-    });
     const thisWeek = startOfWeek(todayLocal());
     // 上週和這週有班表；下週起留白，可以用「自動排班」試排
     for (const weekOffset of [-7, 0]) {
       const weekStart = addDays(thisWeek, weekOffset);
-      repo.saveWeekMeta({ storeId: store.id, weekStart, revenueForecast: 185000, dutyManager: 'Grace', remarks: REMARKS });
+      repo.saveWeekMeta({ storeId: store.id, weekStart, revenueForecast: 185000, dutyManager: 'Emily', remarks: REMARKS });
       DEMO_WEEK.forEach((row, ei) => {
         row.forEach((cell, day) => {
           if (cell === null) return;
@@ -161,7 +156,7 @@ export function seedIfEmpty(repo: Repo, withDemo: boolean): void {
         });
       });
       repo.saveEntry({
-        storeId: store.id, date: addDays(weekStart, 5), employeeId: null, guestName: 'Amy（中和店）', type: 'shift',
+        storeId: store.id, date: addDays(weekStart, 5), employeeId: null, guestName: 'Andy（南港店）', type: 'shift',
         start: 12.5, end: 20.5, breakHours: null, tag: '', location: '', training: false, note: '週末支援',
       });
       DAY_NOTES.forEach((note, day) => {
