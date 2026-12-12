@@ -146,7 +146,7 @@ export function WeekView({ date }: { date: string | null }) {
     for (const g of view.guests) {
       rows.push(['', g, '支援', ...dates.map((d) => cellCsv(view.byGuest.get(`${g}|${d}`), settings, fmt)), '']);
     }
-    rows.push(['', '每日工時', '', ...view.summaries.map((s) => formatHours(s.laborHours)), formatHours(view.metrics.scheduledHours)]);
+    rows.push(['', '每日工時', '', ...view.summaries.map((s) => formatHours(s.scheduledHours)), formatHours(view.metrics.scheduledHours)]);
     rows.push(['', '早班值班', '', ...view.duties.map((d) => d.early), '']);
     rows.push(['', '晚班值班', '', ...view.duties.map((d) => d.late), '']);
     downloadCsv(`${store!.name}_週班表_${weekStart}.csv`, [header, ...rows]);
@@ -452,11 +452,11 @@ function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote }: 
             <th className="sticky-col">每日工時</th>
             {view.summaries.map((s) => (
               <td key={s.date}>
-                {formatHours(s.laborHours)}
+                {formatHours(s.scheduledHours)}
                 {(s.trainingHours > 0 || s.supportOutHours > 0) && (
                   <div className="sub-figures">
                     {s.trainingHours > 0 && <span>訓練 {formatHours(s.trainingHours)}</span>}
-                    {s.supportOutHours > 0 && <span>外派 {formatHours(s.supportOutHours)}</span>}
+                    {s.supportOutHours > 0 && <span>含外派 {formatHours(s.supportOutHours)}</span>}
                   </div>
                 )}
               </td>
@@ -580,7 +580,7 @@ function PhoneWeek({
                 <span>在店人數</span>
               </div>
               <div>
-                <b>{formatHours(summary.laborHours)}</b>
+                <b>{formatHours(summary.scheduledHours)}</b>
                 <span>工時</span>
               </div>
               <div>

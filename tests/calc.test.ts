@@ -49,6 +49,7 @@ describe('每日統計與人力指標', () => {
     const sum = summarizeDay(d, entries, s);
     expect(sum.headcount).toBe(3);
     expect(sum.laborHours).toBe(8 + 8 + 7.5);
+    expect(sum.scheduledHours).toBe(8 + 8 + 7.5 + 5.5);
     expect(sum.supportOutHours).toBe(5.5);
     expect(sum.supportInHours).toBe(7.5);
     expect(sum.trainingHours).toBe(8);
@@ -58,10 +59,11 @@ describe('每日統計與人力指標', () => {
     const m = laborMetrics(190000, entries, [emp(1), emp(2), emp(3)], { ...s, laborPctTarget: 20, avgWage: 190 });
     expect(m.targetCost).toBe(38000);
     expect(m.targetHours).toBe(200);
-    expect(m.scheduledHours).toBe(23.5);
-    expect(m.diffHours).toBe(-176.5);
-    // 員工 200 元，支援人員以平均時薪 190 計
-    expect(m.estLaborCost).toBe(16 * 200 + 7.5 * 190);
+    // 已排時數含外派的 5.5 小時
+    expect(m.scheduledHours).toBe(29);
+    expect(m.diffHours).toBe(-171);
+    // 員工 200 元（含外派），支援人員以平均時薪 190 計
+    expect(m.estLaborCost).toBe((16 + 5.5) * 200 + 7.5 * 190);
   });
   it('找出人力不足的時段', () => {
     const { gaps } = coverage(d, 0, [shift(1, d, 10, 21.5), shift(2, d, 12, 21.5)], s);

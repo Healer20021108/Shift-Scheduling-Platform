@@ -217,9 +217,9 @@ export function MonthView({ month }: { month: string | null }) {
               <tr className="strong">
                 <th className="sticky-col">每日工時</th>
                 {view.summaries.map((s) => (
-                  <td key={s.date}>{formatHours(s.laborHours)}</td>
+                  <td key={s.date}>{formatHours(s.scheduledHours)}</td>
                 ))}
-                <td className="total-col">{formatHours(view.summaries.reduce((a, s) => a + s.laborHours, 0))}</td>
+                <td className="total-col">{formatHours(view.summaries.reduce((a, s) => a + s.scheduledHours, 0))}</td>
                 <td colSpan={2} />
               </tr>
             </tfoot>
@@ -305,11 +305,11 @@ function Calendar({ dates, entries, employees, compact }: { dates: string[]; ent
                   <span className="cal-sum">
                     {s.headcount}人
                     <br />
-                    {formatHours(s.laborHours)}h
+                    {formatHours(s.scheduledHours)}h
                   </span>
                 ) : (
                   <span className="cal-sum">
-                    {s.headcount}人 · {formatHours(s.laborHours)}h
+                    {s.headcount}人 · {formatHours(s.scheduledHours)}h
                   </span>
                 ))}
             </div>

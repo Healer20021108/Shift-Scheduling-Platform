@@ -58,6 +58,8 @@ export interface DaySummary {
   headcount: number;
   /** 在本店的總工時 */
   laborHours: number;
+  /** 當天排的總工時 = 本店工時 + 外派工時 */
+  scheduledHours: number;
   /** 本店員工到外店支援的工時 */
   supportOutHours: number;
   /** 外店支援進來的工時 */
@@ -95,6 +97,7 @@ export function summarizeDay(date: string, entries: Entry[], s: StoreSettings): 
     date,
     headcount: people.size,
     laborHours,
+    scheduledHours: laborHours + supportOutHours,
     supportOutHours,
     supportInHours,
     trainingHours,
@@ -107,6 +110,7 @@ export interface LaborMetrics {
   revenue: number | null;
   targetCost: number | null;
   targetHours: number | null;
+  /** 已排時數：本店工時加上本店員工外派的工時 */
   scheduledHours: number;
   diffHours: number | null;
   targetProductivity: number | null;
@@ -126,7 +130,7 @@ export function laborMetrics(
   let scheduledHours = 0;
   let estLaborCost = 0;
   for (const e of entries) {
-    if (!isInStore(e)) continue;
+    if (!isWorking(e)) continue;
     const h = entryHours(e, s);
     scheduledHours += h;
     const wage = (e.employeeId !== null ? wageOf.get(e.employeeId) : null) ?? s.avgWage;
