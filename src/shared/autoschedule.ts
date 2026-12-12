@@ -7,13 +7,22 @@
  *
  * 一定要遵守（直接限制可選的班）：可上班時間、畫休／排休／請假、不能開店／收店、最短／最長班。
  * 幾乎一定要遵守（分數極高）：工時上限、每週天數上限、兩班間隔 11 小時、連續上班不超過 6 天、不能同班的人。
- * 盡量滿足：開店／收店人數與能力、各時段人力、值班能力、最低工時。
+ * 盡量滿足：開店／收店人數與能力、各時段人力、值班能力、最低工時、要一起上班／一起休假的人。
  * 公平：兼職工時盡量平均（在各自上限內），開店、收店、週末班依上班天數平均分配。
  */
 import { autoBreak, isInStore, isWorking } from './calc';
 import { addDays, weekDates } from './dates';
 import { formatTime } from './time';
-import { ALL_DAY, type AutoRules, type Availability, type DayAvailability, type Employee, type Entry, type StoreSettings } from './types';
+import {
+  ALL_DAY,
+  type AutoRules,
+  type Availability,
+  type DayAvailability,
+  type Employee,
+  type EmployeePair,
+  type Entry,
+  type StoreSettings,
+} from './types';
 
 export interface AutoScheduleInput {
   weekStart: string;
@@ -83,6 +92,8 @@ const W = {
   FAIR: 1.5, // 兼職工時與公平值差距（平方）
   ROLE: 4, // 開店／收店次數與公平值差距（平方）
   WEEKEND: 2, // 週末班次數與公平值差距（平方）
+  PAIR: 250, // 要一起上班／一起休假，每一天沒對齊
+  PAIR_TIME: 50, // 要一起上班，時數較少的人每 1 小時不在另一人的班內
 };
 
 export const MIN_REST = 11;
@@ -341,9 +352,16 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     info.capacity = Math.min(info.maxHours, fixedHours + free);
   }
 
-  const conflicts = rules.conflicts
-    .map((c) => [empIndex.get(c.a), empIndex.get(c.b)] as const)
-    .filter((c): c is readonly [number, number] => c[0] !== undefined && c[1] !== undefined && c[0] !== c[1]);
+  const toIdx = (list: EmployeePair[]) =>
+    list
+      .map((c) => [empIndex.get(c.a), empIndex.get(c.b)] as const)
+      .filter((c): c is readonly [number, number] => c[0] !== undefined && c[1] !== undefined && c[0] !== c[1]);
+  const conflicts = toIdx(rules.conflicts);
+  /** together = 要一起上班（同一天、時間重疊）；否則 = 要一起休假（同一天休） */
+  const pairs = [
+    ...toIdx(rules.together).map(([a, b]) => ({ a, b, together: true })),
+    ...toIdx(rules.offTogether).map(([a, b]) => ({ a, b, together: false })),
+  ];
 
   // ---------- 狀態與分數 ----------
   const choice = new Int32Array(cells.length).fill(-1);
@@ -515,8 +533,47 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     return cost;
   }
 
-  function globalCost(): number {
+  /**
+   * 要一起上班／一起休假：
+   * 兩人上班天數不同時，上班天數少的人，上班的日子要包含在另一人的上班日裡
+   * （等於上班天數多的人休假時，另一人也休），所以只算 min(只有 A 上班的天數, 只有 B 上班的天數)。
+   * 要一起上班時，兩人都上班的日子，時數較少的人整個班要在另一人的班內。
+   */
+  function pairStatus(p: (typeof pairs)[number]) {
+    const aOnly: number[] = [];
+    const bOnly: number[] = [];
+    const partial: number[] = [];
+    let missHours = 0;
+    for (let d = 0; d < 7; d++) {
+      const sa = shiftAt(p.a, d);
+      const sb = shiftAt(p.b, d);
+      const wa = !!sa && (!p.together || sa.inStore);
+      const wb = !!sb && (!p.together || sb.inStore);
+      if (wa && !wb) aOnly.push(d);
+      else if (wb && !wa) bOnly.push(d);
+      else if (wa && wb && p.together && sa && sb) {
+        const overlap = Math.max(0, Math.min(sa.e, sb.e) - Math.max(sa.s, sb.s));
+        const miss = Math.min(sa.e - sa.s, sb.e - sb.s) - overlap;
+        if (miss > 1e-9) {
+          missHours += miss;
+          partial.push(d);
+        }
+      }
+    }
+    return { aOnly, bOnly, partial, missHours };
+  }
+
+  function pairCost(): number {
     let cost = 0;
+    for (const p of pairs) {
+      const st = pairStatus(p);
+      cost += W.PAIR * Math.min(st.aOnly.length, st.bOnly.length) + W.PAIR_TIME * st.missHours;
+    }
+    return cost;
+  }
+
+  function globalCost(): number {
+    let cost = pairs.length ? pairCost() : 0;
     for (const [i, target] of fairTargets()) cost += W.FAIR * (H[i] - target) ** 2;
     cost += roleCost(openIdx, OP, W.ROLE);
     cost += roleCost(closeIdx, CL, W.ROLE);
@@ -674,6 +731,56 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     return ks.length ? [[c, pick(ks)]] : [];
   }
 
+  /** 一起調整一組「要一起上班／一起休假」的人當天的班（優先挑沒對齊的日子） */
+  function movePair(): [number, number][] {
+    const p = pick(pairs);
+    let d = Math.floor(rng() * 7);
+    if (rng() < 0.7) {
+      const st = pairStatus(p);
+      const bad = [...st.aOnly, ...st.bOnly, ...st.partial];
+      if (bad.length) d = pick(bad);
+    }
+    return pairChanges(p, d, rng() < 0.4 ? 'off' : 'on');
+  }
+
+  function pairChanges(p: (typeof pairs)[number], d: number, how: 'off' | 'on' | 'toA' | 'toB'): [number, number][] {
+    const ca = cellAt[p.a][d];
+    const cb = cellAt[p.b][d];
+    if (ca < 0 && cb < 0) return [];
+    if (how === 'off') {
+      // 兩人都休
+      const out: [number, number][] = [];
+      if (ca >= 0) out.push([ca, -1]);
+      if (cb >= 0) out.push([cb, -1]);
+      return out;
+    }
+    // 兩人都上班：以其中一人的班為準，另一人排同一個班或被包含／包含的班
+    const sa = shiftAt(p.a, d);
+    const sb = shiftAt(p.b, d);
+    const ref = how === 'toA' ? sa : how === 'toB' ? sb : rng() < 0.5 ? (sa ?? sb) : (sb ?? sa);
+    if ((how === 'toA' || how === 'toB') && !ref) return [];
+    const out: [number, number][] = [];
+    for (const c of how === 'toA' ? [cb] : how === 'toB' ? [ca] : [ca, cb]) {
+      if (c < 0) continue;
+      const cands = cells[c].cands;
+      if (!ref) {
+        out.push([c, choice[c] >= 0 ? choice[c] : Math.floor(rng() * cands.length)]);
+        continue;
+      }
+      const same = cells[c].index.get(key(ref.s, ref.e));
+      if (same !== undefined && (how !== 'on' || rng() < 0.6)) {
+        out.push([c, same]);
+        continue;
+      }
+      const nested: number[] = [];
+      cands.forEach((x, k) => {
+        if ((x.s >= ref.s - 1e-9 && x.e <= ref.e + 1e-9) || (x.s <= ref.s + 1e-9 && x.e >= ref.e - 1e-9)) nested.push(k);
+      });
+      out.push([c, nested.length ? pick(nested) : (same ?? Math.floor(rng() * cands.length))]);
+    }
+    return out;
+  }
+
   // ---------- 模擬退火 ----------
   const timeLimit = input.timeLimitMs ?? 1500;
   const maxIter = input.maxIterations ?? Number.POSITIVE_INFINITY;
@@ -687,7 +794,18 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
       if (progress >= 1 || Date.now() - started > timeLimit) break;
       temperature = T0 * Math.pow(T1 / T0, progress);
       const r = rng();
-      const changes = r < 0.25 ? moveFix() : r < 0.5 ? moveReassign() : r < 0.75 ? moveTweak() : r < 0.88 ? moveSwap() : moveDay();
+      const changes =
+        pairs.length && rng() < 0.12
+          ? movePair()
+          : r < 0.25
+            ? moveFix()
+            : r < 0.5
+              ? moveReassign()
+              : r < 0.75
+                ? moveTweak()
+                : r < 0.88
+                  ? moveSwap()
+                  : moveDay();
       attempt(changes);
       iterations++;
     }
@@ -713,6 +831,12 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
           }
         }
         for (const nk of tries) if (nk !== choice[c] && attempt([[c, nk]])) improved = true;
+      }
+      // 一起上班／一起休假：兩人同時調整
+      for (const p of pairs) {
+        for (let d = 0; d < 7; d++) {
+          for (const how of ['off', 'toA', 'toB'] as const) if (attempt(pairChanges(p, d, how))) improved = true;
+        }
       }
       if (!improved) break;
     }
@@ -800,6 +924,32 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
       }
     }
   });
+
+  for (const p of pairs) {
+    const st = pairStatus(p);
+    // 上班天數少的一方多出來的日子才算沒對齊
+    const [extra, who, other] = st.aOnly.length <= st.bOnly.length ? [st.aOnly, p.a, p.b] : [st.bOnly, p.b, p.a];
+    if (st.aOnly.length && st.bOnly.length) {
+      for (const d of extra) {
+        issues.push({
+          level: 'error',
+          date: days[d].date,
+          employeeId: null,
+          message: p.together
+            ? `${name(who)} 和 ${name(other)} 要一起上班，但這天只排了 ${name(who)}`
+            : `${name(who)} 和 ${name(other)} 要一起休假，但這天 ${name(other)} 休、${name(who)} 上班`,
+        });
+      }
+    }
+    for (const d of st.partial) {
+      issues.push({
+        level: 'warn',
+        date: days[d].date,
+        employeeId: null,
+        message: `${name(p.a)} 和 ${name(p.b)} 要一起上班，但上班時間沒有完全重疊`,
+      });
+    }
+  }
 
   // 本週在店總工時（含支援人員與保留的班）
   for (const entry of input.entries) {

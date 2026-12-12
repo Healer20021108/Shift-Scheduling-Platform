@@ -245,6 +245,18 @@ export function AutoView({ date }: { date: string | null }) {
             {rules.conflicts.map((c) => `${nameOf(c.a)} × ${nameOf(c.b)}`).join('、')}
           </li>
         )}
+        {rules.together.length > 0 && (
+          <li>
+            <b>一起上</b>
+            {rules.together.map((c) => `${nameOf(c.a)} ＋ ${nameOf(c.b)}`).join('、')}
+          </li>
+        )}
+        {rules.offTogether.length > 0 && (
+          <li>
+            <b>一起休</b>
+            {rules.offTogether.map((c) => `${nameOf(c.a)} ＋ ${nameOf(c.b)}`).join('、')}
+          </li>
+        )}
       </ul>
     );
   }

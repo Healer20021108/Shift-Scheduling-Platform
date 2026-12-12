@@ -3,8 +3,10 @@ import { autoSchedule } from '../shared/autoschedule';
 import { addDays, diffDays, isValidDate, isValidMonth, weekdayIndex } from '../shared/dates';
 import {
   normalizeSettings,
+  type AutoRules,
   type AvailabilityKind,
   type DayAvailability,
+  type EmployeePair,
   type Employee,
   type EntryInput,
   type EntryType,
@@ -118,13 +120,40 @@ function parseSettings(raw: unknown): StoreSettings {
         ftMinHours: num(a.ftMinHours, 0, 84, '正職最低工時'),
         ftMaxHours: num(a.ftMaxHours, 0, 84, '正職最高工時'),
         ptMaxHours: num(a.ptMaxHours, 0, 84, '兼職最高工時'),
-        conflicts: a.conflicts
-          .slice(0, 100)
-          .map((c) => ({ a: Number(c.a), b: Number(c.b) }))
-          .filter((c) => Number.isInteger(c.a) && Number.isInteger(c.b) && c.a !== c.b),
+        ...parsePairs(a),
       };
     })(),
   };
+}
+
+function pairList(raw: unknown): EmployeePair[] {
+  if (!Array.isArray(raw)) return [];
+  const out: EmployeePair[] = [];
+  const seen = new Set<string>();
+  for (const c of raw.slice(0, 100)) {
+    const a = Number(c?.a);
+    const b = Number(c?.b);
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a === b) continue;
+    const k = a < b ? `${a}-${b}` : `${b}-${a}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ a, b });
+  }
+  return out;
+}
+
+const pairKey = (p: EmployeePair) => (p.a < p.b ? `${p.a}-${p.b}` : `${p.b}-${p.a}`);
+
+/** 不能排在一起／要一起上班／要一起休假 */
+function parsePairs(a: AutoRules) {
+  const conflicts = pairList(a.conflicts);
+  const together = pairList(a.together);
+  const offTogether = pairList(a.offTogether);
+  const apart = new Set(conflicts.map(pairKey));
+  if (together.some((p) => apart.has(pairKey(p)))) {
+    throw new HttpError(400, '同一組人不能同時設定「不能排在一起」和「要一起上班」');
+  }
+  return { conflicts, together, offTogether };
 }
 
 export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): Router {

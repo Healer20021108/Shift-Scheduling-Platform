@@ -33,6 +33,9 @@ function asEntries(result: ReturnType<typeof run>): Entry[] {
   return result.shifts.map((sh) => makeShift(sh.employeeId, sh.date, sh.start, sh.end));
 }
 
+const workDays = (result: ReturnType<typeof run>, id: number) => result.shifts.filter((sh) => sh.employeeId === id).map((sh) => sh.date);
+const nested = (a: string[], b: string[]) => a.every((d) => b.includes(d)) || b.every((d) => a.includes(d));
+
 const team = () => [
   makeEmployee(1, { employmentType: 'FT', skills: ['值班', '清帳'] }),
   makeEmployee(2, { skills: ['值班', '清帳'] }),
@@ -126,6 +129,58 @@ describe('自動排班', () => {
     const result = run([makeEmployee(1), makeEmployee(2)], settings({ openCount: [3, 2, 2, 2, 2, 2, 2] }));
     const mon = result.issues.filter((i) => i.date === dates[0]);
     expect(mon.some((i) => i.message.includes('需要 3 人') && i.message.includes('只有 2 人可以上班'))).toBe(true);
+  });
+
+  it('要一起上班：同一天上班，時數少的人整個班都在另一人的班內', () => {
+    const s = settings({
+      openSkill: '值班',
+      closeSkill: '清帳',
+      together: [
+        { a: 1, b: 8 },
+        { a: 5, b: 9 },
+      ],
+    });
+    const result = run(team(), s);
+    expect(result.issues.filter((i) => i.message.includes('一起'))).toEqual([]);
+    for (const [a, b] of [
+      [1, 8],
+      [5, 9],
+    ]) {
+      const da = workDays(result, a);
+      const db = workDays(result, b);
+      expect(nested(da, db)).toBe(true);
+      for (const d of da.filter((x) => db.includes(x))) {
+        const sa = result.shifts.find((sh) => sh.employeeId === a && sh.date === d)!;
+        const sb = result.shifts.find((sh) => sh.employeeId === b && sh.date === d)!;
+        const contained = (sa.start >= sb.start && sa.end <= sb.end) || (sb.start >= sa.start && sb.end <= sa.end);
+        expect(contained).toBe(true);
+      }
+    }
+  });
+
+  it('要一起休假：上班天數多的人休假時，另一人也休（含畫休）', () => {
+    const s = settings({
+      offTogether: [
+        { a: 4, b: 6 },
+        { a: 1, b: 7 },
+      ],
+    });
+    const result = run(team(), s, { entries: [makeOff(4, dates[2]), makeOff(1, dates[5])] });
+    expect(result.issues.filter((i) => i.message.includes('一起'))).toEqual([]);
+    expect(nested(workDays(result, 4), workDays(result, 6))).toBe(true);
+    expect(nested(workDays(result, 1), workDays(result, 7))).toBe(true);
+    // 正職休的日子（畫休那天），兼職也休
+    expect(workDays(result, 7)).not.toContain(dates[5]);
+    expect(result.employees.find((e) => e.employeeId === 1)!.hours).toBeGreaterThanOrEqual(40);
+  });
+
+  it('做不到「一起上班」時列在問題裡', () => {
+    const employees = team();
+    // 2 只能上一～三，3 只能上四～日：不可能同一天上班
+    employees[1].availability = Array.from({ length: 7 }, (_, d) => (d < 3 ? { kind: 'any' as const, from: null, to: null } : { kind: 'none' as const, from: null, to: null }));
+    employees[2].availability = Array.from({ length: 7 }, (_, d) => (d >= 3 ? { kind: 'any' as const, from: null, to: null } : { kind: 'none' as const, from: null, to: null }));
+    const result = run(employees, settings({ together: [{ a: 2, b: 3 }] }));
+    expect(result.issues.some((i) => i.message.includes('要一起上班'))).toBe(true);
   });
 
   it('同樣的種子會得到同樣的結果', () => {

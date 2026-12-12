@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { WEEKDAY_ZH } from '../../shared/dates';
 import type { TimeFormat } from '../../shared/time';
-import type { AutoRules, Employee } from '../../shared/types';
+import type { AutoRules, Employee, EmployeePair } from '../../shared/types';
 import { Icon, TimeSelect } from './ui';
 
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
@@ -54,8 +54,6 @@ export function AutoRulesEditor({
     const e = employees.find((x) => x.id === id);
     return e ? e.nameEn || e.nameZh : '（已刪除）';
   };
-  const [pairA, setPairA] = useState<number | ''>('');
-  const [pairB, setPairB] = useState<number | ''>('');
 
   return (
     <>
@@ -181,57 +179,115 @@ export function AutoRulesEditor({
       </section>
 
       <section className="card">
-        <h2>不能排在一起</h2>
-        {rules.conflicts.length === 0 && <p className="hint">目前沒有設定。</p>}
+        <h2>員工搭配</h2>
+        <PairList
+          title="不能排在一起"
+          hint="同一天的上班時間不會重疊。"
+          pairs={rules.conflicts}
+          onChange={(v) => set('conflicts', v)}
+          employees={employees}
+          nameOf={nameOf}
+          verb="不排在同一時段"
+          clash={{ pairs: rules.together, message: '這兩人已設定「要一起上班」' }}
+        />
+        <PairList
+          title="要一起上班"
+          hint="同一天上班，而且上班時間重疊（時數少的人整個班都在另一人的班內），例如帶新人、一起通勤。"
+          pairs={rules.together}
+          onChange={(v) => set('together', v)}
+          employees={employees}
+          nameOf={nameOf}
+          verb="一起上班"
+          clash={{ pairs: rules.conflicts, message: '這兩人已設定「不能排在一起」' }}
+        />
+        <PairList
+          title="要一起休假"
+          hint="休假日對齊：上班天數多的人休假那天，另一人也休。上班時段不限。"
+          pairs={rules.offTogether}
+          onChange={(v) => set('offTogether', v)}
+          employees={employees}
+          nameOf={nameOf}
+          verb="一起休假"
+        />
+        <p className="hint">「不能排在一起」一定會遵守；「一起上班」「一起休假」會盡量做到，做不到時會在預覽列出。</p>
+      </section>
+    </>
+  );
+}
+
+const samePair = (p: EmployeePair, a: number, b: number) => (p.a === a && p.b === b) || (p.a === b && p.b === a);
+
+function PairList({
+  title,
+  hint,
+  pairs,
+  onChange,
+  employees,
+  nameOf,
+  verb,
+  clash,
+}: {
+  title: string;
+  hint: string;
+  pairs: EmployeePair[];
+  onChange: (v: EmployeePair[]) => void;
+  employees: Employee[];
+  nameOf: (id: number) => string;
+  verb: string;
+  clash?: { pairs: EmployeePair[]; message: string };
+}) {
+  const [a, setA] = useState<number | ''>('');
+  const [b, setB] = useState<number | ''>('');
+  const [error, setError] = useState('');
+  const option = (e: Employee) => (
+    <option key={e.id} value={e.id}>
+      {e.nameEn || e.nameZh}
+    </option>
+  );
+  const add = () => {
+    if (a === '' || b === '' || a === b) return;
+    if (clash?.pairs.some((p) => samePair(p, a, b))) {
+      setError(clash.message);
+      return;
+    }
+    if (!pairs.some((p) => samePair(p, a, b))) onChange([...pairs, { a, b }]);
+    setA('');
+    setB('');
+    setError('');
+  };
+  return (
+    <div className="pair-block">
+      <h3>{title}</h3>
+      <p className="hint">{hint}</p>
+      {pairs.length > 0 && (
         <ul className="conflict-list">
-          {rules.conflicts.map((c, i) => (
-            <li key={i}>
+          {pairs.map((c, i) => (
+            <li key={`${c.a}-${c.b}`}>
               <span>
-                <b>{nameOf(c.a)}</b> 和 <b>{nameOf(c.b)}</b> 不排在同一時段
+                <b>{nameOf(c.a)}</b> 和 <b>{nameOf(c.b)}</b> {verb}
               </span>
-              <button type="button" className="icon-btn" aria-label="刪除" onClick={() => set('conflicts', rules.conflicts.filter((_, j) => j !== i))}>
+              <button type="button" className="icon-btn" aria-label="刪除" onClick={() => onChange(pairs.filter((_, j) => j !== i))}>
                 <Icon name="close" />
               </button>
             </li>
           ))}
         </ul>
-        <div className="conflict-add">
-          <select value={pairA} onChange={(e) => setPairA(e.target.value ? Number(e.target.value) : '')} aria-label="員工 A">
-            <option value="">選擇員工</option>
-            {employees.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.nameEn || e.nameZh}
-              </option>
-            ))}
-          </select>
-          <span>和</span>
-          <select value={pairB} onChange={(e) => setPairB(e.target.value ? Number(e.target.value) : '')} aria-label="員工 B">
-            <option value="">選擇員工</option>
-            {employees
-              .filter((e) => e.id !== pairA)
-              .map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.nameEn || e.nameZh}
-                </option>
-              ))}
-          </select>
-          <button
-            type="button"
-            className="btn small"
-            disabled={pairA === '' || pairB === '' || pairA === pairB}
-            onClick={() => {
-              if (pairA === '' || pairB === '') return;
-              if (!rules.conflicts.some((c) => (c.a === pairA && c.b === pairB) || (c.a === pairB && c.b === pairA))) {
-                set('conflicts', [...rules.conflicts, { a: pairA, b: pairB }]);
-              }
-              setPairA('');
-              setPairB('');
-            }}
-          >
-            <Icon name="plus" size={16} /> 加入
-          </button>
-        </div>
-      </section>
-    </>
+      )}
+      <div className="conflict-add">
+        <select value={a} onChange={(e) => (setA(e.target.value ? Number(e.target.value) : ''), setError(''))} aria-label={`${title}：員工 A`}>
+          <option value="">選擇員工</option>
+          {employees.map(option)}
+        </select>
+        <span>和</span>
+        <select value={b} onChange={(e) => (setB(e.target.value ? Number(e.target.value) : ''), setError(''))} aria-label={`${title}：員工 B`}>
+          <option value="">選擇員工</option>
+          {employees.filter((e) => e.id !== a).map(option)}
+        </select>
+        <button type="button" className="btn small" disabled={a === '' || b === '' || a === b} onClick={add}>
+          <Icon name="plus" size={16} /> 加入
+        </button>
+      </div>
+      {error && <p className="error-text">{error}</p>}
+    </div>
   );
 }

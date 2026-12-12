@@ -79,6 +79,19 @@ describe('API', () => {
     expect(res.status).toBe(400);
   });
 
+  it('一起上班／一起休假的設定會儲存，且不能和「不能排在一起」衝突', async () => {
+    const store = (await call('GET', '/stores')).data[0];
+    const auto = { ...store.settings.auto, together: [{ a: 1, b: 2 }, { a: 2, b: 1 }], offTogether: [{ a: 3, b: 4 }] };
+    const ok = await call('PUT', '/stores/1', { name: store.name, settings: { ...store.settings, auto } }, token);
+    expect(ok.status).toBe(200);
+    expect(ok.data.settings.auto.together).toEqual([{ a: 1, b: 2 }]);
+    expect(ok.data.settings.auto.offTogether).toEqual([{ a: 3, b: 4 }]);
+
+    const bad = await call('PUT', '/stores/1', { name: store.name, settings: { ...store.settings, auto: { ...auto, conflicts: [{ a: 2, b: 1 }] } } }, token);
+    expect(bad.status).toBe(400);
+    expect(bad.data.error).toContain('要一起上班');
+  });
+
   it('可上班時間：設定、改回固定設定', async () => {
     const emp = (await call('POST', '/stores/1/employees', { nameZh: '乙', availability: Array(7).fill({ kind: 'window', from: 17, to: null }) }, token)).data;
     expect(emp.availability[0]).toEqual({ kind: 'window', from: 17, to: null });

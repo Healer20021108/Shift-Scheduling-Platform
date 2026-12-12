@@ -47,7 +47,7 @@ const DEMO_WEEK: Cell[][] = [
   [[17, 22.5], null, 'R', null, [16, 22.5], [8.5, 16], null],
   [null, [15, 22.5], null, null, [18, 22.5], [16, 22.5], [14, 22.5, { tag: '交班/清帳' }]],
   [null, [14, 22.5, { tag: '清帳' }], [14, 22.5, { tag: '交班' }], [14, 22.5, { tag: '清帳' }], null, null, null],
-  [[16, 22.5], null, null, [16, 22.5, { training: true }], [14, 20.5, { location: '板橋' }], null, [16, 22.5]],
+  [null, [11, 17], null, [16, 22.5, { training: true }], [14, 20.5, { location: '板橋' }], null, [10, 16]],
 ];
 
 const DAY_TASKS = ['Vivian 訂甜甜圈／備品；Ethan 換錢', 'Grace 訂甜甜圈；Penny 換錢', 'Grace 訂甜甜圈／備品；Cindy 換錢', 'Ivy 訂甜甜圈；Cindy 換錢', 'Vivian 訂甜甜圈；Sandy 換錢', 'Grace 訂甜甜圈；Ethan 換錢', 'Grace 訂甜甜圈／備品；Penny 換錢'];
@@ -79,13 +79,19 @@ export function seedIfEmpty(repo: Repo, withDemo: boolean): void {
         ...DEMO_AUTO[i],
       }),
     );
-    // 示範：Ethan 和 Kevin 不排在同一時段
+    // 示範：Ethan 和 Kevin 不排在同一時段；新人 Kevin 跟著 Grace 上班；Vivian 和 Cindy 一起休假
     repo.updateStore(store.id, store.name, {
       ...settings,
-      auto: { ...settings.auto, conflicts: [{ a: employees[4].id, b: employees[9].id }] },
+      auto: {
+        ...settings.auto,
+        conflicts: [{ a: employees[4].id, b: employees[9].id }],
+        together: [{ a: employees[0].id, b: employees[9].id }],
+        offTogether: [{ a: employees[1].id, b: employees[8].id }],
+      },
     });
     const thisWeek = startOfWeek(todayLocal());
-    for (const weekOffset of [-7, 0, 7, 14]) {
+    // 上週和這週有班表；下週起留白，可以用「自動排班」試排
+    for (const weekOffset of [-7, 0]) {
       const weekStart = addDays(thisWeek, weekOffset);
       repo.saveWeekMeta({ storeId: store.id, weekStart, revenueForecast: 185000, dutyManager: 'Grace', remarks: '早、晚班記得使用交接表，確認該班自己要完成的事項。' });
       DEMO_WEEK.forEach((row, ei) => {

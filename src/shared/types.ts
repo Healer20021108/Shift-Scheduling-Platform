@@ -57,8 +57,8 @@ export interface PeakRule {
   min: number;
 }
 
-/** 不能排在同一時段的兩個人（員工 id） */
-export interface ConflictPair {
+/** 兩位員工（員工 id），用在「不能排在一起」「要一起上班」「要一起休假」 */
+export interface EmployeePair {
   a: number;
   b: number;
 }
@@ -87,7 +87,12 @@ export interface AutoRules {
   ftMinHours: number;
   ftMaxHours: number;
   ptMaxHours: number;
-  conflicts: ConflictPair[];
+  /** 不能排在同一時段 */
+  conflicts: EmployeePair[];
+  /** 要一起上班：同一天上班，而且上班時間重疊 */
+  together: EmployeePair[];
+  /** 要一起休假：休假日對齊 */
+  offTogether: EmployeePair[];
 }
 
 /** any = 全天可以；none = 不能上班；window = 只能在 from～to 之間（null 代表不限） */
@@ -232,6 +237,8 @@ export function defaultAutoRules(): AutoRules {
     ftMaxHours: 48,
     ptMaxHours: 40,
     conflicts: [],
+    together: [],
+    offTogether: [],
   };
 }
 
@@ -251,6 +258,8 @@ export function normalizeSettings(raw: Partial<StoreSettings> | null | undefined
   if (!Array.isArray(a.closeCount) || a.closeCount.length !== 7) a.closeCount = d.auto.closeCount;
   if (!Array.isArray(a.peaks)) a.peaks = d.auto.peaks;
   if (!Array.isArray(a.conflicts)) a.conflicts = [];
+  if (!Array.isArray(a.together)) a.together = [];
+  if (!Array.isArray(a.offTogether)) a.offTogether = [];
   s.auto = a;
   return s;
 }
