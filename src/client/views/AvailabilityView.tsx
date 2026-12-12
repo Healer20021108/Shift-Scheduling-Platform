@@ -1,22 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { effectiveAvailability } from '../../shared/autoschedule';
-import { isWorking, shortName } from '../../shared/calc';
-import { WEEKDAY_ZH, addMonths, isValidMonth, isWeekend, monthDates, monthOf, todayLocal, weekdayIndex } from '../../shared/dates';
+import { fullName, isWorking, shortName } from '../../shared/calc';
+import { WEEKDAY_ZH, addMonths, isValidMonth, isWeekend, monthDates, monthOf, shortDate, todayLocal, weekdayIndex } from '../../shared/dates';
 import { formatTime } from '../../shared/time';
 import type { Availability, DayAvailability, Entry, SpecialDay } from '../../shared/types';
 import { api } from '../api';
 import { useApp } from '../context';
 import { navigate } from '../hooks';
-import { AvailabilityInput, availabilityText } from '../components/availability';
+import { AvailabilityInput, availabilityText, commonAvailability, conflictsWithShift, invalidWindow } from '../components/availability';
 import { OFF_LABEL } from '../components/shift';
 import { SpecialBadge } from '../components/specialDays';
 import { Empty, Icon } from '../components/ui';
+import './AvailabilityView.css';
 
 /** 每位員工自己的可上班月曆：一天一天填可以上班的時間，可以提前填好幾週 */
 export function AvailabilityView({ employeeId, month }: { employeeId: number | null; month: string | null }) {
-  const { store, employees, canEdit, timeFormat: fmt, run, notify } = useApp();
+  const { store, allEmployees, canEdit, timeFormat: fmt, run, notify } = useApp();
   const m = month && isValidMonth(month) ? month : monthOf(todayLocal());
-  const emp = employees.find((e) => e.id === employeeId) ?? employees[0];
+  // 已指定員工時絕不回退到其他人，停用者可查看原有紀錄。
+  const employees = allEmployees.filter((e) => e.storeId === store!.id && (e.active || e.id === employeeId));
+  const emp = employeeId === null ? employees[0] : employees.find((e) => e.id === employeeId);
   const dates = useMemo(() => monthDates(m), [m]);
   const today = todayLocal();
 
@@ -24,7 +27,7 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
   const [entries, setEntries] = useState<Entry[]>([]);
   const [specials, setSpecials] = useState<SpecialDay[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
-  const [value, setValue] = useState<DayAvailability>({ kind: 'none', from: null, to: null });
+  const [override, setOverride] = useState<DayAvailability | null>(null);
   const [busy, setBusy] = useState(false);
   const reqId = useRef(0);
 
@@ -44,7 +47,10 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
     run(load);
   }, [load, run]);
 
-  useEffect(() => setSelected([]), [m, emp?.id]);
+  useEffect(() => {
+    setSelected([]);
+    setOverride(null);
+  }, [m, emp?.id]);
 
   const view = useMemo(() => {
     if (!avail || !emp) return null;
@@ -64,53 +70,66 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
     return (
       <div className="page narrow">
         <Empty>
-          還沒有員工。<a href="#/employees">先到「員工」新增人員</a>。
+          {employeeId ? '找不到這位員工。' : '還沒有在職員工。'}<a href="#/employees">回到員工列表</a>
         </Empty>
       </div>
     );
   }
 
   const go = (empId: number, month: string) => navigate(`#/calendar/${empId}/${month}`);
-  const toggle = (d: string) => setSelected((s) => (s.includes(d) ? s.filter((x) => x !== d) : [...s, d]));
-  /** 點星期：選取（或取消）這個月每個星期幾 */
-  const toggleWeekday = (w: number) => {
-    const days = dates.filter((d) => weekdayIndex(d) === w);
-    setSelected((s) => (days.every((d) => s.includes(d)) ? s.filter((x) => !days.includes(x)) : [...new Set([...s, ...days])]));
+  const editable = canEdit && emp.active;
+  const toggleDays = (days: string[]) => {
+    const removing = days.every((d) => selected.includes(d));
+    const next = removing ? selected.filter((d) => !days.includes(d)) : [...new Set([...selected, ...days])].sort();
+    if (!next.length) setOverride(null);
+    setSelected(next);
   };
+  const future = dates.filter((d) => d >= today);
+  const groups = [
+    { label: '平日', days: future.filter((d) => !isWeekend(d)) },
+    { label: '週末', days: future.filter(isWeekend) },
+    { label: '全部', days: future },
+  ];
+  const value = override ?? (view && commonAvailability(selected.map((d) => effectiveAvailability(emp.id, d, view.mine))));
+  const conflicts = value && !invalidWindow(value) ? selected.filter((d) => conflictsWithShift(value, view?.entryOf.get(d))) : [];
 
   async function apply() {
-    const days = [...selected].sort();
+    if (!value || !emp || !editable || busy || invalidWindow(value)) return;
+    const id = reqId.current;
     setBusy(true);
-    const ok = await run(() => api.saveAvailability(store!.id, { employeeId: emp.id, dates: days, kind: value.kind, from: value.from, to: value.to }));
+    const ok = await run(() => api.saveAvailability(store!.id, { employeeId: emp.id, dates: selected, kind: value.kind, from: value.from, to: value.to }));
+    if (ok && id === reqId.current) {
+      const label = availabilityText(value, fmt);
+      notify(`已設定 ${selected.length} 天：${label === '可' ? '全天可以' : label}`);
+      setSelected([]);
+      setOverride(null);
+      await run(load);
+    }
     setBusy(false);
-    if (!ok) return;
-    notify(`已設定 ${days.length} 天：${availabilityText(value, fmt) === '可' ? '全天可以' : availabilityText(value, fmt)}`);
-    setSelected([]);
-    await run(load);
   }
 
   const [y, mo] = m.split('-').map(Number);
   const lead = weekdayIndex(dates[0]);
-  const selecting = canEdit && selected.length > 0;
+  const selecting = editable && !!view && selected.length > 0;
 
   return (
     <div className={`page av-page${selecting ? ' selecting' : ''}`}>
       <div className="toolbar">
         <div className="nav-group">
-          <button className="icon-btn" onClick={() => go(emp.id, addMonths(m, -1))} aria-label="上個月">
+          <button className="icon-btn" disabled={busy} onClick={() => go(emp.id, addMonths(m, -1))} aria-label="上個月">
             <Icon name="left" />
           </button>
           <h1 className="period">
             {y} 年 {mo} 月
           </h1>
-          <button className="icon-btn" onClick={() => go(emp.id, addMonths(m, 1))} aria-label="下個月">
+          <button className="icon-btn" disabled={busy} onClick={() => go(emp.id, addMonths(m, 1))} aria-label="下個月">
             <Icon name="right" />
           </button>
         </div>
-        <select className="av-emp-select" value={emp.id} onChange={(e) => go(Number(e.target.value), m)} aria-label="選擇員工">
+        <select className="av-emp-select" disabled={busy} value={emp.id} onChange={(e) => go(Number(e.target.value), m)} aria-label="選擇員工">
           {employees.map((e) => (
             <option key={e.id} value={e.id}>
-              {shortName(e)}
+              {fullName(e)}{e.code && ` · #${e.code}`}{!e.active && '（已停用）'}
             </option>
           ))}
         </select>
@@ -120,9 +139,11 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
         <div>
           <h2>{shortName(emp)} 的可上班時間</h2>
           <p className="hint">
-            {canEdit
-              ? '點日期選取（可以一次選好幾天，點「一」～「日」可以選整個月的那一天），再設定那幾天可以上班的時間。沒填的日子代表全天都可以。'
-              : '沒填的日子代表全天都可以。登入管理者後才能修改。'}
+            {!emp.active
+              ? '員工已停用，重新啟用後才能修改。'
+              : editable
+                ? '點日期可多選，點「一」～「日」選整個月的同一星期幾。未填代表全天可，畫休、排休與請假仍優先。'
+                : '沒填的日子代表全天都可以。登入管理者後才能修改。'}
           </p>
         </div>
         {view && (
@@ -137,12 +158,32 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
         )}
       </section>
 
+      {editable && view && future.length > 0 && (
+        <div className="action-group">
+          <span className="hint">{m === monthOf(today) ? '今天起至月底' : '整個月'}</span>
+          {groups.map(({ label, days }) => {
+            const on = days.length > 0 && days.every((d) => selected.includes(d));
+            return (
+              <button key={label} className={`btn small${on ? ' active' : ''}`} disabled={busy || !days.length} aria-pressed={on} onClick={() => toggleDays(days)}>
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {!view ? (
         <div className="loading">載入中…</div>
       ) : (
         <div className="calendar av-calendar">
           {WEEKDAY_ZH.map((w, i) => (
-            <button key={w} className={`cal-head${i >= 5 ? ' weekend' : ''}`} onClick={() => toggleWeekday(i)} disabled={!canEdit} title={`選取每個星期${w}`}>
+            <button
+              key={w}
+              className={`cal-head${i >= 5 ? ' weekend' : ''}`}
+              onClick={() => toggleDays(dates.filter((d) => weekdayIndex(d) === i))}
+              disabled={!editable || busy}
+              title={`選取每個星期${w}`}
+            >
               {w}
             </button>
           ))}
@@ -152,6 +193,7 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
           {dates.map((d) => {
             const av = effectiveAvailability(emp.id, d, view.mine);
             const entry = view.entryOf.get(d);
+            const conflict = conflictsWithShift(av, entry);
             const sp = view.specialOf.get(d);
             const off = entry && !isWorking(entry) ? OFF_LABEL[entry.type] : undefined;
             const cls = [
@@ -167,17 +209,18 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
               .filter(Boolean)
               .join(' ');
             return (
-              <button key={d} className={cls} disabled={!canEdit} onClick={() => toggle(d)} aria-pressed={selected.includes(d)}>
+              <button key={d} className={cls} disabled={!editable || busy} onClick={() => toggleDays([d])} aria-pressed={selected.includes(d)}>
                 <div className="cal-top">
                   <span className="cal-num">{Number(d.slice(8))}</span>
                   {selected.includes(d) && <Icon name="check" size={14} />}
                 </div>
                 <SpecialBadge sp={sp} fmt={fmt} />
                 <span className="av-text">{av.kind === 'any' ? '可' : availabilityText(av, fmt)}</span>
+                {emp.hireDate && d < emp.hireDate && <span className="av-entry">未到職</span>}
                 {off && <span className={`av-entry chip ${off.cls}`}>{off.short}</span>}
                 {entry && isWorking(entry) && (
                   <span className="av-entry">
-                    已排 {formatTime(entry.start, fmt)}–{formatTime(entry.end, fmt)}
+                    {conflict ? <strong className="error-text">衝突</strong> : '已排'} {formatTime(entry.start, fmt)}–{formatTime(entry.end, fmt)}
                   </span>
                 )}
               </button>
@@ -204,15 +247,21 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
       {selecting && (
         <div className="av-action-bar no-print">
           <div className="ab-head">
-            <b>已選 {selected.length} 天</b>
-            <button className="btn small" onClick={() => setSelected([])}>
+            <b>{selected.length === 1 ? shortDate(selected[0]) : `已選 ${selected.length} 天`}</b>
+            <button className="btn small" disabled={busy} onClick={() => toggleDays(selected)}>
               取消選取
             </button>
           </div>
-          <div className="ab-body">
-            <AvailabilityInput value={value} onChange={setValue} fmt={fmt} />
-            <button className="btn primary" onClick={apply} disabled={busy}>
-              套用到這 {selected.length} 天
+          {!value && <p className="hint">原有設定不同，請選擇要統一套用的時段。</p>}
+          {conflicts.length > 0 && (
+            <p className="error-text" role="status">
+              {conflicts.slice(0, 3).map(shortDate).join('、')}{conflicts.length > 3 && `等 ${conflicts.length} 天`} 與已排班衝突，套用後請到週班表調整。
+            </p>
+          )}
+          <div className="ab-body" inert={busy}>
+            <AvailabilityInput value={value} onChange={setOverride} fmt={fmt} minShiftHours={store!.settings.auto.minShiftHours} />
+            <button className="btn primary" onClick={apply} disabled={busy || !value || invalidWindow(value)}>
+              {busy ? '儲存中…' : `套用到這 ${selected.length} 天`}
             </button>
           </div>
         </div>

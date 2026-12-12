@@ -85,6 +85,7 @@ describe('API', () => {
 
   it('一起上班／一起休假的設定會儲存，且不能和「不能排在一起」衝突', async () => {
     const store = (await call('GET', '/stores')).data[0];
+    for (const nameZh of ['搭配甲', '搭配乙', '搭配丙']) await call('POST', '/stores/1/employees', { nameZh }, token);
     const auto = { ...store.settings.auto, together: [{ a: 1, b: 2 }, { a: 2, b: 1 }], offTogether: [{ a: 3, b: 4 }] };
     const ok = await call('PUT', '/stores/1', { name: store.name, settings: { ...store.settings, auto } }, token);
     expect(ok.status).toBe(200);
@@ -136,13 +137,45 @@ describe('API', () => {
     expect((await call('GET', '/stores/1/special-days?from=2027-02-01')).data).toHaveLength(2);
   });
 
+  it('不把錯誤的工時、天數與準備時間寫入資料庫', async () => {
+    const store = (await call('GET', '/stores')).data[0];
+    const auto = { ...store.settings.auto, openPrep: 0.3 };
+    expect((await call('PUT', '/stores/1', { settings: { ...store.settings, auto } }, token)).status).toBe(400);
+    expect((await call('GET', '/stores')).data[0]).toEqual(store);
+    const badLimits = { nameZh: '新同事', minWeeklyHours: 30, maxWeeklyHours: 28 };
+    expect((await call('POST', '/stores/1/employees', badLimits, token)).status).toBe(400);
+    expect((await call('POST', '/stores/1/employees', { nameZh: '新同事', maxDaysPerWeek: 3.5 }, token)).status).toBe(400);
+    expect((await call('PUT', '/stores/1/months/2027-02', { ftOffDays: 29 }, token)).status).toBe(400);
+    expect((await call('PUT', '/stores/1/months/2028-02', { ftOffDays: 29 }, token)).status).toBe(200);
+  });
+
+  it('預覽後若原班已修改，拒絕重排且保留原班和支援人員', async () => {
+    const weekStart = '2028-05-01';
+    const store = (await call('POST', '/stores', { name: '測試分店' }, token)).data;
+    const url = '/stores/' + store.id;
+    const employeeId = (await call('POST', url + '/employees', { nameZh: '測試人員' }, token)).data.id;
+    const shift = { type: 'shift', date: weekStart, start: 9, end: 17.5 };
+    const original = (await call('PUT', url + '/entries', { ...shift, employeeId }, token)).data;
+    const guest = (await call('PUT', url + '/entries', { ...shift, guestName: '支援同事' }, token)).data;
+    const preview = await call('POST', url + '/auto-schedule', { weekStart, mode: 'replace' }, token);
+    expect(preview.data.replacedIds).toEqual([original.id]);
+    const updated = await call('PUT', url + '/entries', { ...original, start: 10, note: '臨時調整' }, token);
+    expect(updated.status).toBe(200);
+    const stale = await call('POST', url + '/auto-schedule/apply', preview.data, token);
+    expect(stale.status).toBe(409);
+    const day = await call('GET', url + '/schedule?from=' + weekStart + '&to=' + weekStart);
+    expect(day.data.entries).toEqual([updated.data, guest]);
+  });
+
   it('自動排班：產生建議、套用', async () => {
     for (const n of ['丙', '丁', '戊', '己', '庚']) await call('POST', '/stores/1/employees', { nameZh: n }, token);
     const gen = await call('POST', '/stores/1/auto-schedule', { weekStart: '2027-01-04', mode: 'keep', seed: 3 }, token);
     expect(gen.status).toBe(200);
     expect(gen.data.shifts.length).toBeGreaterThan(10);
     expect(gen.data.seed).toBe(3);
-    const applied = await call('POST', '/stores/1/auto-schedule/apply', { weekStart: '2027-01-04', shifts: gen.data.shifts, replacedIds: [] }, token);
+    expect(gen.data.metrics.scheduledHours).toBe(gen.data.dayHours.reduce((a: number, b: number) => a + b));
+    expect(gen.data.metrics.estLaborCost).toBeGreaterThan(0);
+    const applied = await call('POST', '/stores/1/auto-schedule/apply', { weekStart: '2027-01-04', shifts: gen.data.shifts, replacedIds: [], revision: gen.data.revision }, token);
     expect(applied.data.created).toBe(gen.data.shifts.length);
     const again = await call('POST', '/stores/1/auto-schedule/apply', { weekStart: '2027-01-04', shifts: gen.data.shifts, replacedIds: [] }, token);
     expect(again.data).toEqual({ created: 0, skipped: gen.data.shifts.length, removed: 0 });
@@ -150,8 +183,14 @@ describe('API', () => {
     // 重排：舊的一般班會被取代
     const re = await call('POST', '/stores/1/auto-schedule', { weekStart: '2027-01-04', mode: 'replace', seed: 4 }, token);
     expect(re.data.replacedIds.length).toBe(gen.data.shifts.length);
-    const applied2 = await call('POST', '/stores/1/auto-schedule/apply', { weekStart: '2027-01-04', shifts: re.data.shifts, replacedIds: re.data.replacedIds }, token);
+    const keep = await call('POST', '/stores/1/auto-schedule/apply', { ...re.data, mode: 'keep' }, token);
+    expect(keep.status).toBe(400);
+    const noRevision = await call('POST', '/stores/1/auto-schedule/apply', { ...re.data, revision: undefined }, token);
+    expect(noRevision.status).toBe(409);
+    const applied2 = await call('POST', '/stores/1/auto-schedule/apply', re.data, token);
     expect(applied2.data).toMatchObject({ created: re.data.shifts.length, removed: gen.data.shifts.length });
+    const stale = await call('POST', '/stores/1/auto-schedule/apply', re.data, token);
+    expect(stale.status).toBe(409);
     expect((await call('POST', '/stores/1/auto-schedule', { weekStart: '2027-01-05' }, token)).status).toBe(400);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoSchedule, type AutoScheduleInput } from '../src/shared/autoschedule';
+import { autoSchedule, employeeLimits, type AutoScheduleInput } from '../src/shared/autoschedule';
 import { entryHours, scheduleWarnings } from '../src/shared/calc';
 import { addDays, weekDates } from '../src/shared/dates';
 import { defaultSettings, type Availability, type DayAvailability, type Employee, type Entry, type StoreSettings } from '../src/shared/types';
@@ -55,6 +55,156 @@ const team = () => [
 ];
 
 describe('自動排班', () => {
+  it('新進人員從到職日才可排，個人最高工時低於正職預設時也不會要求超排', () => {
+    const emp = makeEmployee(1, { hireDate: dates[5], employmentType: 'FT', maxWeeklyHours: 12 });
+    const s = settings();
+    expect(employeeLimits(emp, s.auto)).toMatchObject({ minHours: 12, maxHours: 12 });
+    const result = run([emp, makeEmployee(2, { hireDate: addDays(WEEK, 7), employmentType: 'FT' })], s, { maxIterations: 3000 });
+    expect(workDays(result, 1)).toEqual(dates.slice(5));
+    expect(workDays(result, 2)).toEqual([]);
+    expect(result.issues.some((i) => i.employeeId === 2 && i.message.includes('最低工時'))).toBe(false);
+  });
+
+  it('開收店準備設為 0 仍要有能開收店的人，人數為 0 的那天則不限制', () => {
+    const s = settings({ openPrep: 0, closeAfter: 0, peaks: [] });
+    s.businessHours = dates.map((_, d) => ({ open: 10, close: 16, closed: d > 1 }));
+    s.auto.openCount[1] = s.auto.closeCount[1] = 0;
+    const result = run([makeEmployee(1, { canOpen: false, canClose: false })], s, { maxIterations: 1000 });
+    expect(result.shifts).toEqual([
+      { employeeId: 1, date: dates[0], start: 10.5, end: 15.5 },
+      { employeeId: 1, date: dates[1], start: 10, end: 16 },
+    ]);
+    expect(result.employees[0]).toMatchObject({ opens: 0, closes: 0 });
+  });
+
+  it('排週末前會往後檢查下週已排的班，不讓連續工作跨週超過六天', () => {
+    const nextWeek = Array.from({ length: 5 }, (_, k) => makeShift(1, addDays(WEEK, 7 + k), 12, 20));
+    const result = run([makeEmployee(1)], settings(), {
+      entries: nextWeek,
+      availability: weekAvail(1, (d) => d < 5 ? NONE : ANY),
+      maxIterations: 3000,
+    });
+    expect(result.shifts).toHaveLength(1);
+  });
+
+  it('保留已排班並提醒可上班時間、跨日休息和連續上班的衝突', () => {
+    const entries = [
+      makeShift(1, dates[5], 17, 25.5),
+      makeShift(1, dates[6], 10, 16),
+      ...Array.from({ length: 5 }, (_, k) => makeShift(1, addDays(WEEK, 7 + k), 12, 20)),
+    ];
+    const result = run([makeEmployee(1)], settings(), { entries, availability: weekAvail(1, () => NONE) });
+    expect(result.replacedIds).toEqual([]);
+    const sunday = result.issues.filter((issue) => issue.date === dates[6] && issue.employeeId === 1);
+    for (const keyword of ['可上班', '8.5 小時', '連續上班']) {
+      expect(sunday.some((i) => i.message.includes(keyword))).toBe(true);
+    }
+  });
+
+  it('長班同時缺人、缺值班與開收店能力也不能突破每週最多天數', () => {
+    const s = settings({
+      openPrep: 0, closeAfter: 0, openSkill: '值班', closeSkill: '值班', leadSkill: '值班',
+      minShiftHours: 16, maxShiftHours: 16, maxDaysPerWeek: 1,
+    });
+    s.businessHours = dates.map((_, d) => ({ open: 6, close: 22, closed: d !== 0 && d !== 3 }));
+    const result = run([makeEmployee(1, { skills: ['值班'], employmentType: 'FT' })], s, { maxIterations: 1000 });
+    expect(result.shifts).toHaveLength(1);
+  });
+
+  it('固定班無法移動，兼職工時公平不應造成額外重複排班', () => {
+    const s = settings({ peaks: [], openCount: dates.map(() => 0), closeCount: dates.map(() => 0) });
+    s.businessHours = dates.map((_, d) => ({ open: 9, close: 17.5, closed: d >= 5 }));
+    s.minStaff = 1;
+    const entries = dates.slice(0, 4).map((date) => makeShift(1, date, 9, 17.5));
+    const result = run([makeEmployee(1), makeEmployee(2)], s, { entries, maxIterations: 5000 });
+    expect(result.shifts).toEqual([{ employeeId: 2, date: dates[4], start: 9, end: 17.5 }]);
+    expect(result.totalHours).toBe(40);
+  });
+
+  it('不能同班的人在上週日跨午夜上班，週一凌晨需等他下班', () => {
+    const s = settings({ conflicts: [{ a: 1, b: 2 }], openPrep: 0, closeAfter: 0 });
+    s.businessHours = dates.map((_, d) => ({ open: 0, close: 6, closed: d > 0 }));
+    const entries = [makeShift(1, addDays(WEEK, -1), 20, 26)];
+    const result = run([makeEmployee(1), makeEmployee(2)], s, { entries, maxIterations: 2000 });
+    expect(result.shifts).toEqual([{ employeeId: 2, date: dates[0], start: 2, end: 6 }]);
+    entries.push(makeShift(2, dates[0], 1, 5));
+    const kept = run([makeEmployee(1), makeEmployee(2)], s, { entries });
+    expect(kept.issues.some((i) => i.date === dates[0] && i.message.includes('同一時段'))).toBe(true);
+  });
+
+  it('跨日保留班與可上班時間有 15 分鐘尾數，自動班往內對齊半小時', () => {
+    const result = run([makeEmployee(1)], settings(), {
+      entries: [makeShift(1, addDays(WEEK, -1), 17, 25.25)],
+      availability: weekAvail(1, (d) => d === 0 ? { kind: 'window', from: 10.25, to: 17.75 } : NONE),
+      maxIterations: 1000,
+    });
+    expect(result.shifts).toEqual([{ employeeId: 1, date: dates[0], start: 12.5, end: 17.5 }]);
+  });
+
+  it('外援計入生產工時、外派與訓練僅計入個人工時，收店前 15 分鐘缺人也會提醒', () => {
+    const s = settings({ openPrep: 0, closeAfter: 0, peaks: [], closeSkill: '清帳' });
+    s.businessHours = dates.map((_, d) => ({ open: 9, close: 14.5, closed: d > 0 }));
+    s.minStaff = s.auto.openCount[0] = s.auto.closeCount[0] = 1;
+    const entries = [
+      makeShift(1, dates[0], 9.25, 14.25),
+      makeShift(2, dates[0], 9, 14.5, { training: true }),
+      makeShift(3, dates[0], 9, 14.5, { location: '板橋' }),
+      makeShift(null, dates[0], 9, 9.25),
+    ];
+    const result = run([makeEmployee(1, { skills: ['清帳'] }), makeEmployee(2), makeEmployee(3)], s, { entries });
+    expect(result.totalHours).toBe(4.75);
+    expect(result.employees.map((emp) => emp.hours)).toEqual([4.5, 5, 5]);
+    expect(result.issues).toHaveLength(2);
+    expect(result.issues[0].message).toContain('14:15–14:30 需要 1 人，只排到 0 人');
+    expect(result.issues[1].message).toContain('收店人員中沒有具備');
+  });
+
+  it('手排 11:15 無縫交接只計一人，延後 15 分鐘時精確指出缺口和缺少值班能力的時段', () => {
+    const s = settings({ openPrep: 0, closeAfter: 0, peaks: [], leadSkill: '值班', minShiftHours: 1 });
+    s.businessHours = dates.map((_, d) => ({ open: 9, close: 14, closed: d > 0 }));
+    s.minStaff = s.auto.openCount[0] = s.auto.closeCount[0] = 1;
+    const staff = [1, 2].map((id) => makeEmployee(id, { skills: ['值班'] }));
+    const entries = [makeShift(1, dates[0], 9, 11.25), makeShift(2, dates[0], 11.25, 14)];
+    expect(run(staff, s, { entries })).toMatchObject({ issues: [], score: 0 });
+
+    entries[1].start = 11.5;
+    const gap = run(staff, s, { entries });
+    expect(gap.issues).toHaveLength(2);
+    expect(gap.issues[0].message).toContain('11:15–11:30 需要 1 人，只排到 0 人');
+    expect(gap.issues[1].message).toContain('11:15–11:30 沒有具備「值班」的人在場');
+    expect(gap.score).toBe(70); // 半小時缺人 100 分、缺值班 40 分，15 分鐘各扣一半
+
+    const guest = run(staff, s, { entries: [...entries, makeShift(null, dates[0], 11.25, 11.5)] });
+    expect(guest.issues).toEqual([gap.issues[1]]);
+    expect(guest.score).toBe(20);
+
+    const filled = run([...staff, makeEmployee(3, { skills: ['值班'] })], s, { entries, maxIterations: 1000 });
+    expect(filled.issues).toEqual([]);
+    expect(filled.shifts).toHaveLength(1);
+    expect(filled.shifts[0].start % 0.5).toBe(0);
+    expect(filled.shifts[0].end % 0.5).toBe(0);
+  });
+
+  it('同一位外援有重疊記錄時，每個時段只算一人', () => {
+    const s = settings({ openPrep: 0, closeAfter: 0, peaks: [] });
+    s.businessHours = dates.map((_, d) => ({ open: 9, close: 15, closed: d > 0 }));
+    const result = run([], s, { entries: [makeShift(null, dates[0], 9, 13), makeShift(null, dates[0], 12, 15)] });
+    expect(result.issues).toHaveLength(1);
+    expect(result.issues[0].message).toContain('09:00–15:00 需要 2 人，只排到 1 人');
+  });
+
+  it('只有特殊日有 15 分鐘尾數時，也能指出短暫缺口，原有半小時的開收店需求不縮短', () => {
+    const s = settings({ openPrep: 0, closeAfter: 0, peaks: [] });
+    s.businessHours = dates.map((_, d) => ({ open: 9, close: 15, closed: d > 0 }));
+    s.minStaff = 1;
+    const result = run([], s, {
+      entries: [makeShift(null, dates[0], 9, 15)],
+      specialDays: [{ storeId: 1, date: dates[0], name: '活動', from: 11.25, to: 11.5, minStaff: 2, note: '' }],
+    });
+    expect(result.issues.map((i) => i.message.split(' ')[0])).toEqual(['09:00–09:30', '11:15–11:30', '14:30–15:00']);
+    expect(result.score).toBe(250);
+  });
+
   it('排滿人力需求，且遵守所有硬性規則', () => {
     const s = settings({ openSkill: '值班', closeSkill: '清帳', conflicts: [{ a: 5, b: 6 }] });
     const employees = team();

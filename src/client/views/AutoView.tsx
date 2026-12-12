@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { effectiveAvailability, employeeLimits, isPlain } from '../../shared/autoschedule';
-import { entryHours, isWorking, shortName } from '../../shared/calc';
+import { isWorking, shortName } from '../../shared/calc';
 import { WEEKDAY_ZH, addDays, isValidDate, isWeekend, shortDate, startOfWeek, todayLocal, weekDates } from '../../shared/dates';
 import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
 import type { Availability, DayAvailability, Employee, Entry, SpecialDay } from '../../shared/types';
 import { api, type AutoPreview } from '../api';
 import { useApp } from '../context';
 import { navigate, useIsPhone } from '../hooks';
-import { AvailabilityInput, availabilityText } from '../components/availability';
+import { DemandSummary } from '../components/DemandSummary';
+import { AvailabilityInput, availabilityText, invalidWindow } from '../components/availability';
 import { OFF_LABEL } from '../components/shift';
 import { SpecialBadge, dateRangeLabel, specialNeedText } from '../components/specialDays';
 import { Empty, Icon, Modal } from '../components/ui';
@@ -19,7 +20,7 @@ interface AvTarget {
 }
 
 export function AutoView({ date }: { date: string | null }) {
-  const { store, employees, canEdit, timeFormat: fmt, run, notify } = useApp();
+  const { store, employees, allEmployees, canEdit, timeFormat: fmt, run, notify } = useApp();
   const settings = store!.settings;
   const rules = settings.auto;
   const isPhone = useIsPhone();
@@ -50,7 +51,10 @@ export function AutoView({ date }: { date: string | null }) {
   useEffect(() => {
     setEntries(null);
     setPreview(null);
+    setEditing(null);
+    setBusy(false);
     run(load);
+    return () => { reqId.current++; };
   }, [load, run]);
 
   const entryOf = useMemo(() => {
@@ -59,24 +63,37 @@ export function AutoView({ date }: { date: string | null }) {
     return m;
   }, [entries]);
 
-  const plainCount = (entries ?? []).filter((e) => e.employeeId !== null && isPlain(e)).length;
+  const activeIds = new Set(employees.map((emp) => emp.id));
+  const plainCount = (entries ?? []).filter((e) => e.employeeId !== null && activeIds.has(e.employeeId) && isPlain(e)).length;
+
+  function changeMode(next: 'keep' | 'replace') {
+    setMode(next);
+    setPreview(null);
+  }
 
   async function generate(seed?: number) {
+    const id = reqId.current;
     setBusy(true);
     const r = await run(() => api.autoSchedule(store!.id, weekStart, mode, seed));
+    if (id !== reqId.current) return;
     setBusy(false);
-    if (r) setPreview(r);
+    setPreview(r ?? null);
   }
 
   async function apply() {
-    if (!preview) return;
+    if (!preview || busy || !canEdit || preview.weekStart !== weekStart || preview.mode !== mode) return;
     if (preview.replacedIds.length && !window.confirm(`會刪除本週 ${preview.replacedIds.length} 個原本排好的班，換成新的班表。確定套用？`)) return;
+    const id = reqId.current;
     setBusy(true);
-    const r = await run(() => api.applyAutoSchedule(store!.id, weekStart, preview.shifts, preview.replacedIds));
+    const r = await run(() => api.applyAutoSchedule(store!.id, preview));
+    if (id !== reqId.current) return;
     setBusy(false);
     if (r) {
       notify(`已套用 ${r.created} 個班${r.skipped ? `，略過 ${r.skipped} 個已有排班的格子` : ''}`);
       navigate(`#/week/${weekStart}`);
+    } else {
+      setPreview(null);
+      run(load);
     }
   }
 
@@ -136,7 +153,7 @@ export function AutoView({ date }: { date: string | null }) {
               overrides={overrides}
               entryOf={entryOf}
               fmt={fmt}
-              canEdit={canEdit}
+              canEdit={canEdit && !busy}
               isPhone={isPhone}
               onEdit={setEditing}
             />
@@ -160,6 +177,7 @@ export function AutoView({ date }: { date: string | null }) {
               </div>
             </div>
             <RulesSummary />
+            <DemandSummary settings={settings} employees={employees} fmt={fmt} dates={dates} specials={specials} />
           </section>
 
           <section className="card step">
@@ -172,14 +190,14 @@ export function AutoView({ date }: { date: string | null }) {
             </div>
             <div className="mode-options">
               <label className={`mode-option${mode === 'keep' ? ' active' : ''}`}>
-                <input type="radio" name="mode" checked={mode === 'keep'} onChange={() => setMode('keep')} />
+                <input type="radio" name="mode" checked={mode === 'keep'} disabled={busy} onChange={() => changeMode('keep')} />
                 <span>
                   <b>只排空白格</b>
                   <small>保留這週已經排好的班{plainCount ? `（${plainCount} 個）` : ''}</small>
                 </span>
               </label>
               <label className={`mode-option${mode === 'replace' ? ' active' : ''}`}>
-                <input type="radio" name="mode" checked={mode === 'replace'} onChange={() => setMode('replace')} />
+                <input type="radio" name="mode" checked={mode === 'replace'} disabled={busy} onChange={() => changeMode('replace')} />
                 <span>
                   <b>整週重新排</b>
                   <small>保留畫休、排休、請假、外店支援與教育訓練</small>
@@ -196,7 +214,7 @@ export function AutoView({ date }: { date: string | null }) {
             </div>
           </section>
 
-          {preview && (
+          {preview && preview.mode === mode && preview.weekStart === weekStart && canEdit && (
             <PreviewPanel
               preview={preview}
               employees={employees}
@@ -232,8 +250,8 @@ export function AutoView({ date }: { date: string | null }) {
   function RulesSummary() {
     const sameCounts = (arr: number[]) => (arr.every((v) => v === arr[0]) ? `${arr[0]} 人` : arr.map((v, i) => `${WEEKDAY_ZH[i]}${v}`).join(' '));
     const nameOf = (id: number) => {
-      const e = employees.find((x) => x.id === id);
-      return e ? shortName(e) : '?';
+      const e = allEmployees.find((x) => x.id === id);
+      return e ? shortName(e) + (e.active ? '' : '（已停用）') : '已刪除';
     };
     return (
       <ul className="rules-summary">
@@ -311,6 +329,9 @@ function AvailabilityGrid({
     const av = effectiveAvailability(emp.id, d, overrides);
     if (entry && !isWorking(entry)) {
       return { cls: `av-off ${OFF_LABEL[entry.type]?.cls ?? ''}`, text: OFF_LABEL[entry.type]?.short ?? '', sub: '', editable: false, av };
+    }
+    if (emp.hireDate && d < emp.hireDate) {
+      return { cls: 'av-none', text: '未到職', sub: entry ? '已有排班' : '', editable: false, av };
     }
     const shift = entry && isWorking(entry) ? `已排 ${formatTime(entry.start, fmt)}–${formatTime(entry.end, fmt)}` : '';
     return { cls: `av-${av.kind}`, text: availabilityText(av, fmt), sub: shift, editable: canEdit, av };
@@ -465,14 +486,14 @@ function AvailabilityEditor({
           <button className="btn" onClick={onClose}>
             取消
           </button>
-          <button className="btn primary" onClick={() => save()}>
+          <button className="btn primary" disabled={invalidWindow(value)} onClick={() => save()}>
             儲存
           </button>
         </>
       }
     >
       <div className="form">
-        <AvailabilityInput value={value} onChange={setValue} fmt={fmt} />
+        <AvailabilityInput value={value} onChange={setValue} fmt={fmt} minShiftHours={store!.settings.auto.minShiftHours} />
         <label className="check-inline">
           <input type="checkbox" checked={wholeWeek} onChange={(e) => setWholeWeek(e.target.checked)} />
           這週每天都套用
@@ -509,8 +530,7 @@ function PreviewPanel({
   onAnother: () => void;
   onDiscard: () => void;
 }) {
-  const { store } = useApp();
-  const settings = store!.settings;
+  const { metrics, dayHours } = preview;
   const replaced = new Set(preview.replacedIds);
   const proposed = new Map(preview.shifts.map((s) => [`${s.employeeId}|${s.date}`, s]));
   const stats = new Map(preview.employees.map((s) => [s.employeeId, s]));
@@ -532,14 +552,6 @@ function PreviewPanel({
 
   const ptHours = preview.employees.filter((s) => employees.find((e) => e.id === s.employeeId)?.employmentType !== 'FT').map((s) => s.hours);
   const spread = ptHours.length ? Math.max(...ptHours) - Math.min(...ptHours) : 0;
-  const dayHours = dates.map((d) =>
-    employees.reduce((sum, emp) => {
-      const c = cellOf(emp, d);
-      if (!c || c.kind === 'off') return sum;
-      return sum + entryHours({ type: 'shift', start: c.start, end: c.end, breakHours: c.kind === 'kept' ? c.entry.breakHours : null }, settings);
-    }, 0),
-  );
-
   return (
     <section className="card preview">
       <div className="preview-head">
@@ -549,16 +561,35 @@ function PreviewPanel({
             <b>{preview.shifts.length}</b> 個新班
           </span>
           <span>
-            總工時 <b>{formatHours(preview.totalHours)}</b>
+            已排總工時 <b>{formatHours(metrics.scheduledHours)}</b>
+          </span>
+          <span>
+            本店生產工時 <b>{formatHours(preview.totalHours)}</b>
+          </span>
+          <span>
+            預估人力成本 <b>${Math.round(metrics.estLaborCost).toLocaleString('zh-TW')}</b>
+            {metrics.estLaborPct !== null && `（${metrics.estLaborPct.toFixed(1)}%）`}
+          </span>
+          {metrics.diffHours !== null && (
+            <span className={metrics.diffHours > 0 ? 'bad' : ''}>
+              {metrics.diffHours > 0 ? '超出目標' : '剩餘時數'} <b>{formatHours(Math.abs(metrics.diffHours))}</b> 小時
+            </span>
+          )}
+          <span className="muted">
+            取代 {preview.replacedIds.length} 個原班
           </span>
           {ptHours.length > 1 && (
             <span>
               兼職工時差距 <b>{formatHours(spread)}</b> 小時
             </span>
           )}
-          <span className={errors.length ? 'bad' : 'good'}>{errors.length ? `${errors.length} 項需求沒排滿` : '需求全部排滿'}</span>
+          <span className={errors.length ? 'bad' : 'good'}>{errors.length ? `${errors.length} 項需處理` : '人力需求已排滿'}</span>
         </div>
       </div>
+
+      <p className="hint">總工時含支援、外派及訓練。本店生產工時扣除外派與訓練。
+        {metrics.revenue === null && <a href={`#/week/${preview.weekStart}`}>在週班表填寫預估營業額可比較成本目標。</a>}
+      </p>
 
       {(errors.length > 0 || warns.length > 0) && (
         <ul className="warn-list preview-issues">

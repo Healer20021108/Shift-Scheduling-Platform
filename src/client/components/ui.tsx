@@ -88,6 +88,7 @@ export function TimeSelect({
   fmt,
   from = 0,
   to = 24,
+  step = 0.5,
   label,
 }: {
   value: number | null;
@@ -95,9 +96,10 @@ export function TimeSelect({
   fmt: TimeFormat;
   from?: number;
   to?: number;
+  step?: number;
   label: string;
 }) {
-  const opts = timeOptions(from, to);
+  const opts = timeOptions(from, to, step);
   return (
     <select aria-label={label} value={value ?? ''} onChange={(e) => onChange(Number(e.target.value))}>
       {value === null && <option value="">--</option>}

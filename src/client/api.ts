@@ -1,4 +1,5 @@
-import type { AutoScheduleResult, ProposedShift } from '../shared/autoschedule';
+import type { LaborMetrics } from '../shared/calc';
+import type { AutoScheduleResult } from '../shared/autoschedule';
 import type {
   Availability,
   AvailabilityKind,
@@ -16,7 +17,14 @@ import type {
 
 import { LOCAL_MODE, localRequest } from '@local';
 
-export type AutoPreview = AutoScheduleResult & { seed: number; mode: 'keep' | 'replace'; weekStart: string };
+export type AutoPreview = AutoScheduleResult & {
+  seed: number;
+  mode: 'keep' | 'replace';
+  weekStart: string;
+  revision: string;
+  metrics: LaborMetrics;
+  dayHours: number[];
+};
 
 const TOKEN_KEY = 'shift.token';
 
@@ -109,11 +117,13 @@ export const api = {
   deleteSpecialDays: (storeId: number, dates: string[]) => request<void>('DELETE', `/stores/${storeId}/special-days`, { dates }),
   autoSchedule: (storeId: number, weekStart: string, mode: 'keep' | 'replace', seed?: number) =>
     request<AutoPreview>('POST', `/stores/${storeId}/auto-schedule`, { weekStart, mode, seed }),
-  applyAutoSchedule: (storeId: number, weekStart: string, shifts: ProposedShift[], replacedIds: number[]) =>
+  applyAutoSchedule: (storeId: number, { weekStart, shifts, replacedIds, revision, mode }: AutoPreview) =>
     request<{ created: number; skipped: number; removed: number }>('POST', `/stores/${storeId}/auto-schedule/apply`, {
       weekStart,
       shifts,
       replacedIds,
+      revision,
+      mode,
     }),
 
   month: (storeId: number, month: string) => request<MonthMeta>('GET', `/stores/${storeId}/months/${month}`),

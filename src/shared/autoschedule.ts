@@ -2,16 +2,16 @@
  * 自動排班
  *
  * 作法：把「每位員工每一天」當成一格，每格可以是休息或某一個班（上下班時間以 30 分鐘為單位）。
- * 所有規則換算成分數（違反越嚴重分數越高），再用模擬退火（simulated annealing）
+ * 先排除違反硬性規則的新班，再用模擬退火（simulated annealing）
  * 反覆嘗試調整班表，留下分數最低的版本。
  *
- * 一定要遵守（直接限制可選的班）：可上班時間、畫休／排休／請假、不能開店／收店、最短／最長班。
- * 幾乎一定要遵守（分數極高）：工時上限、每週天數上限、兩班間隔 11 小時、連續上班不超過 6 天、不能同班的人。
+ * 硬性規則：到職日、可上班時間、畫休／排休／請假、不能開店／收店、最短／最長班、
+ * 工時上限、每週天數上限、兩班間隔 11 小時、連續上班不超過 6 天、不能同班的人。
  * 盡量滿足：開店／收店人數與能力、各時段人力（含特殊日加開的人力）、值班能力、最低工時、要一起上班／一起休假的人。
  * 公平：兼職工時盡量平均（在各自上限內），開店、收店、週末班依上班天數平均分配。
  */
-import { autoBreak, isInStore, isWorking, specialMin } from './calc';
-import { addDays, weekDates } from './dates';
+import { autoBreak, entryHours, isInStore, isWorking, MAX_CONSECUTIVE_DAYS, MIN_REST_HOURS, staffingDemand, staffingStep } from './calc';
+import { diffDays, weekDates } from './dates';
 import { formatTime } from './time';
 import {
   ALL_DAY,
@@ -30,7 +30,7 @@ export interface AutoScheduleInput {
   settings: StoreSettings;
   /** 要排班的員工（在職） */
   employees: Employee[];
-  /** 至少包含 weekStart 前 7 天到後 7 天的班表 */
+  /** 至少包含本週及其前後各 6 天的班表，避免跨週連上 7 天 */
   entries: Entry[];
   /** 本週各天的可上班時間（沒設定的日子代表全天可以） */
   availability: Availability[];
@@ -77,7 +77,7 @@ export interface AutoScheduleResult {
   replacedIds: number[];
   issues: AutoIssue[];
   employees: AutoEmployeeStat[];
-  /** 本週在店總工時（含保留的班與支援人員） */
+  /** 本週在店生產工時（含保留的班與支援人員，扣除外派及訓練） */
   totalHours: number;
   iterations: number;
   score: number;
@@ -88,7 +88,6 @@ const W = {
   OVER: 3, // 每多 1 人 × 30 分鐘
   LEAD: 40, // 每 30 分鐘沒有值班能力的人
   SKILL: 250, // 開店／收店缺少指定能力
-  HARD: 5000, // 工時上限、天數上限、休息間隔、連續上班、不能同班
   MIN: 30, // 每少 1 小時最低工時
   FT_OVER: 4, // 正職每多 1 小時（加班）
   SHIFT: 5, // 每多一個班（偏好較少、較完整的班）
@@ -99,14 +98,18 @@ const W = {
   PAIR_TIME: 50, // 要一起上班，時數較少的人每 1 小時不在另一人的班內
 };
 
-export const MIN_REST = 11;
-export const MAX_CONSECUTIVE = 6;
+export const MIN_REST = MIN_REST_HOURS;
+export const MAX_CONSECUTIVE = MAX_CONSECUTIVE_DAYS;
 
-export function employeeLimits(emp: Employee, rules: AutoRules) {
+export function employeeLimits(
+  emp: Pick<Employee, 'employmentType' | 'minWeeklyHours' | 'maxWeeklyHours' | 'maxDaysPerWeek'>,
+  rules: AutoRules,
+) {
   const ft = emp.employmentType === 'FT';
+  const maxHours = emp.maxWeeklyHours ?? (ft ? rules.ftMaxHours : rules.ptMaxHours);
   return {
-    minHours: emp.minWeeklyHours ?? (ft ? rules.ftMinHours : 0),
-    maxHours: emp.maxWeeklyHours ?? (ft ? rules.ftMaxHours : rules.ptMaxHours),
+    minHours: Math.min(emp.minWeeklyHours ?? (ft ? rules.ftMinHours : 0), maxHours),
+    maxHours,
     maxDays: emp.maxDaysPerWeek ?? rules.maxDaysPerWeek,
   };
 }
@@ -152,6 +155,8 @@ interface DayInfo {
   start: number;
   /** 收店人員離開時間 */
   end: number;
+  /** 手排交接或特殊日可能需要精確到 15 分鐘，新班仍以 30 分鐘為單位 */
+  step: 0.25 | 0.5;
   n: number;
   req: number[];
   leadReq: number[];
@@ -198,33 +203,20 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
   const emps = input.employees;
   const E = emps.length;
   const empIndex = new Map(emps.map((e, i) => [e.id, i]));
-  const inWeek = new Set(dates);
 
   // ---------- 每天的人力需求 ----------
   const specialOf = new Map((input.specialDays ?? []).map((s) => [s.date, s]));
   const days: DayInfo[] = dates.map((date, d) => {
     const bh = settings.businessHours[d];
-    const closed = !bh || bh.closed || bh.close <= bh.open;
-    const start = closed ? 0 : bh.open - rules.openPrep;
-    const end = closed ? 0 : bh.close + rules.closeAfter;
-    const n = closed ? 0 : Math.round((end - start) * 2);
-    const req: number[] = [];
-    const leadReq: number[] = [];
-    for (let k = 0; k < n; k++) {
-      const t = start + k / 2;
-      let r: number;
-      if (t < bh.open) r = rules.openCount[d];
-      else if (t >= bh.close) r = rules.closeCount[d];
-      else {
-        r = settings.minStaff;
-        for (const p of rules.peaks) if (p.days.includes(d) && t >= p.from - 1e-9 && t < p.to - 1e-9) r = Math.max(r, p.min);
-        r = Math.max(r, specialMin(specialOf.get(date), t, bh.open, bh.close));
-      }
-      if (k === 0) r = Math.max(r, rules.openCount[d]);
-      if (k === n - 1) r = Math.max(r, rules.closeCount[d]);
-      req.push(r);
-      leadReq.push(rules.leadSkill && t >= bh.open && t < bh.close ? 1 : 0);
-    }
+    const special = specialOf.get(date);
+    const step = staffingStep(input.entries.filter((e) => e.date === date), special);
+    const { start, end, req } = staffingDemand(settings, d, special, step);
+    const n = req.length;
+    const closed = n === 0;
+    const leadReq = req.map((_, k) => {
+      const t = start + k * step;
+      return rules.leadSkill && t >= bh.open && t < bh.close ? 1 : 0;
+    });
     return {
       date,
       closed,
@@ -232,6 +224,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
       close: closed ? 0 : bh.close,
       start,
       end,
+      step,
       n,
       req,
       leadReq,
@@ -248,6 +241,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
 
   const infos: EmpInfo[] = emps.map((emp) => {
     const lim = employeeLimits(emp, rules);
+    if (emp.hireDate && emp.hireDate > dates[6]) lim.minHours = 0;
     return {
       emp,
       ft: emp.employmentType === 'FT',
@@ -263,30 +257,53 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
 
   // ---------- 既有的班：保留、刪除或當作不能上班 ----------
   const fixed: (Shift | null)[][] = emps.map(() => new Array(7).fill(null));
+  const outside = emps.map(() => new Map<number, Shift>());
   const blocked: boolean[][] = emps.map(() => new Array(7).fill(false));
   const replacedIds: number[] = [];
+  const guestSlots = dates.map(() => new Map<string, Set<number>>());
+  let supportHours = 0;
 
-  const addFixedCoverage = (d: number, s: number, e: number, emp: Employee | null) => {
+  const addFixedCoverage = (d: number, entry: Entry, emp: Employee | null) => {
     const day = days[d];
     if (day.closed) return;
-    const i0 = Math.max(0, Math.round((s - day.start) * 2));
-    const i1 = Math.min(day.n, Math.round((e - day.start) * 2));
+    const s = entry.start!;
+    const e = entry.end!;
+    // 同一位外援若有多筆班，重疊的時段僅能算一人。
+    let seen: Set<number> | undefined;
+    if (entry.employeeId === null) {
+      const name = entry.guestName ?? '';
+      seen = guestSlots[d].get(name) ?? new Set<number>();
+      guestSlots[d].set(name, seen);
+    }
+    // 與週班表一致，檢查每個時段的起點是否在 [s, e) 內。
+    const i0 = Math.max(0, Math.ceil((s - day.start) / day.step - 1e-9));
+    const i1 = Math.min(day.n, Math.ceil((e - day.start) / day.step - 1e-9));
     for (let k = i0; k < i1; k++) {
+      if (seen?.has(k)) continue;
+      seen?.add(k);
       day.fixedCnt[k]++;
       if (skillOf(emp, rules.leadSkill)) day.fixedLead[k]++;
     }
     if (i0 === 0 && i1 > 0 && skillOf(emp, rules.openSkill)) day.fixedOpenSkill = true;
-    if (i1 === day.n && i0 < day.n && skillOf(emp, rules.closeSkill)) day.fixedCloseSkill = true;
+    if (e >= day.end && i0 < day.n && skillOf(emp, rules.closeSkill)) day.fixedCloseSkill = true;
   };
 
   for (const entry of input.entries) {
-    if (!inWeek.has(entry.date)) continue;
-    const d = dates.indexOf(entry.date);
     const i = entry.employeeId === null ? -1 : (empIndex.get(entry.employeeId) ?? -1);
+    const d = diffDays(weekStart, entry.date);
+    if (d < 0 || d > 6) {
+      if (i >= 0 && isWorking(entry)) {
+        outside[i].set(d, { s: entry.start!, e: entry.end!, h: 0, inStore: false });
+      }
+      continue;
+    }
     const coverage = isInStore(entry) && !entry.training;
     if (i === -1) {
       // 支援人員或已停用的員工：一律保留，算入人力
-      if (coverage) addFixedCoverage(d, entry.start as number, entry.end as number, null);
+      if (coverage) {
+        addFixedCoverage(d, entry, null);
+        supportHours += entryHours(entry, settings);
+      }
       continue;
     }
     if (!isWorking(entry)) {
@@ -299,48 +316,56 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     }
     const s = entry.start as number;
     const e = entry.end as number;
-    fixed[i][d] = { s, e, h: e - s - (entry.breakHours ?? autoBreak(e - s, settings)), inStore: coverage };
-    if (coverage) addFixedCoverage(d, s, e, emps[i]);
+    fixed[i][d] = { s, e, h: entryHours(entry, settings), inStore: coverage };
+    if (coverage) addFixedCoverage(d, entry, emps[i]);
   }
 
-  // 前一週（判斷連續上班與休息間隔）與下週一
-  const prev: (Shift | null)[][] = emps.map(() => new Array(7).fill(null));
-  const nextMon: (Shift | null)[] = emps.map(() => null);
-  for (const entry of input.entries) {
-    if (entry.employeeId === null || !isWorking(entry)) continue;
-    const i = empIndex.get(entry.employeeId);
-    if (i === undefined) continue;
-    const s = entry.start as number;
-    const e = entry.end as number;
-    const sh = { s, e, h: e - s, inStore: false };
-    for (let k = 1; k <= 7; k++) if (entry.date === addDays(weekStart, -k)) prev[i][7 - k] = sh;
-    if (entry.date === addDays(weekStart, 7)) nextMon[i] = sh;
+  const fixedAt = (i: number, d: number) => d < 0 || d > 6 ? outside[i].get(d) ?? null : fixed[i][d];
+  // 同一週中間補上一班，也可能把前後兩段連班接成超過六天。
+  function adjacentDays(i: number, d: number, step: -1 | 1, read: typeof fixedAt) {
+    let count = 0;
+    while (count < MAX_CONSECUTIVE && read(i, d + step * (count + 1))) count++;
+    return count;
   }
+
+  function windowFor(info: EmpInfo, day: DayInfo) {
+    const av = effectiveAvailability(info.emp.id, day.date, input.availability);
+    if (av.kind === 'none' || (info.emp.hireDate && day.date < info.emp.hireDate)) return null;
+    return av.kind === 'window' ? { start: av.from ?? 0, end: av.to ?? 30 } : { start: 0, end: 30 };
+  }
+
+  // 設定零準備時間時，第一／最後一個營業時段就是開店／收店班。
+  const earliest = (info: EmpInfo, day: DayInfo) =>
+    !info.canOpen && day.openCount > 0 ? Math.max(day.open, day.start + 0.5) : day.start;
+  const latest = (info: EmpInfo, day: DayInfo) =>
+    !info.canClose && day.closeCount > 0 ? Math.min(day.close, day.end - 0.5) : day.end;
 
   // ---------- 每格可選的班 ----------
   const cells: Cell[] = [];
   const cellAt: number[][] = emps.map(() => new Array(7).fill(-1));
   const cellsByDay: number[][] = dates.map(() => []);
+  // 保留班不能移給別人，公平分配的起點不能低於已排時數。
+  const fairMin = new Float64Array(E);
   for (let i = 0; i < E; i++) {
     const info = infos[i];
+    const fixedHours = fixed[i].reduce((a, f) => a + (f ? f.h : 0), 0);
+    const fixedDays = fixed[i].filter(Boolean).length;
     const perDayMax: number[] = [];
     for (let d = 0; d < 7; d++) {
       const day = days[d];
       if (day.closed || blocked[i][d] || fixed[i][d]) continue;
-      const av = effectiveAvailability(info.emp.id, day.date, input.availability);
-      if (av.kind === 'none') continue;
-      let ws = day.start;
-      let we = day.end;
-      if (av.kind === 'window') {
-        if (av.from !== null) ws = Math.max(ws, ceilHalf(av.from));
-        if (av.to !== null) we = Math.min(we, floorHalf(av.to));
-      }
-      if (!info.canOpen) ws = Math.max(ws, day.open);
-      if (!info.canClose) we = Math.min(we, day.close);
+      if (fixedDays >= info.maxDays || fixedHours >= info.maxHours) continue;
+      const window = windowFor(info, day);
+      if (!window || adjacentDays(i, d, -1, fixedAt) + adjacentDays(i, d, 1, fixedAt) >= MAX_CONSECUTIVE) continue;
+      const before = fixedAt(i, d - 1);
+      const after = fixedAt(i, d + 1);
+      const ws = ceilHalf(Math.max(earliest(info, day), window.start, before ? before.e - 24 + MIN_REST : 0));
+      const we = floorHalf(Math.min(latest(info, day), window.end, after ? 24 + after.s - MIN_REST : 30));
       const cands: Cand[] = [];
-      for (let s = ws; s <= we - rules.minShiftHours + 1e-9; s += 0.5) {
-        for (let e = s + rules.minShiftHours; e <= Math.min(we, s + rules.maxShiftHours) + 1e-9; e += 0.5) {
-          cands.push({ s, e, h: hoursOf(s, e) });
+      for (let s = ws; s <= 24 && s <= we - rules.minShiftHours + 1e-9; s += 0.5) {
+        for (let e = s + ceilHalf(rules.minShiftHours); e <= Math.min(we, s + rules.maxShiftHours) + 1e-9; e += 0.5) {
+          const h = hoursOf(s, e);
+          if (h > 0 && h + fixedHours <= info.maxHours + 1e-9) cands.push({ s, e, h });
         }
       }
       if (!cands.length) continue;
@@ -350,11 +375,10 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
       cells.push({ i, d, cands, index });
       perDayMax.push(Math.max(...cands.map((c) => c.h)));
     }
-    const fixedHours = fixed[i].reduce((a, f) => a + (f ? f.h : 0), 0);
-    const fixedDays = fixed[i].filter(Boolean).length;
     perDayMax.sort((a, b) => b - a);
     const free = perDayMax.slice(0, Math.max(0, info.maxDays - fixedDays)).reduce((a, b) => a + b, 0);
     info.capacity = Math.min(info.maxHours, fixedHours + free);
+    fairMin[i] = Math.min(Math.max(info.minHours, fixedHours), info.capacity);
   }
 
   const toIdx = (list: EmployeePair[]) =>
@@ -362,6 +386,11 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
       .map((c) => [empIndex.get(c.a), empIndex.get(c.b)] as const)
       .filter((c): c is readonly [number, number] => c[0] !== undefined && c[1] !== undefined && c[0] !== c[1]);
   const conflicts = toIdx(rules.conflicts);
+  const incompatible: number[][] = emps.map(() => []);
+  for (const [a, b] of conflicts) {
+    incompatible[a].push(b);
+    incompatible[b].push(a);
+  }
   /** together = 要一起上班（同一天、時間重疊）；否則 = 要一起休假（同一天休） */
   const pairs = [
     ...toIdx(rules.together).map(([a, b]) => ({ a, b, together: true })),
@@ -372,6 +401,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
   const choice = new Int32Array(cells.length).fill(-1);
 
   const shiftAt = (i: number, d: number): Shift | null => {
+    if (d < 0 || d > 6) return fixedAt(i, d);
     const c = cellAt[i][d];
     if (c >= 0) {
       const k = choice[c];
@@ -381,6 +411,30 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     }
     return fixed[i][d];
   };
+
+  // 跨午夜的班也可能與隔天的班重疊。
+  function overlaps(sh: Cand | null, other: Shift | null, dayOffset = 0) {
+    return !!sh && !!other && sh.s < other.e + 24 * dayOffset && other.s + 24 * dayOffset < sh.e;
+  }
+
+  function overnightClash(a: number, b: number, d: number) {
+    return overlaps(shiftAt(a, d), shiftAt(b, d - 1), -1) || overlaps(shiftAt(b, d), shiftAt(a, d - 1), -1);
+  }
+
+  // 在整組換班完成後檢查每個新增的班，已保留的衝突則只列入提醒。
+  function canPlace(cell: Cell, k: number) {
+    const { i, d } = cell;
+    const sh = cell.cands[k];
+    const before = shiftAt(i, d - 1);
+    const after = shiftAt(i, d + 1);
+    if (before && 24 - before.e + sh.s < MIN_REST - 1e-9) return false;
+    if (after && 24 - sh.e + after.s < MIN_REST - 1e-9) return false;
+    if (adjacentDays(i, d, -1, shiftAt) + adjacentDays(i, d, 1, shiftAt) >= MAX_CONSECUTIVE) return false;
+    for (const j of incompatible[i]) {
+      if (overlaps(sh, shiftAt(j, d)) || overlaps(sh, shiftAt(j, d - 1), -1) || overlaps(sh, shiftAt(j, d + 1), 1)) return false;
+    }
+    return true;
+  }
 
   const cntBuf = days.map((d) => new Array(d.n).fill(0));
   const leadBuf = days.map((d) => new Array(d.n).fill(0));
@@ -401,8 +455,8 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
       if (k < 0) continue;
       const cand = cells[c].cands[k];
       const info = infos[cells[c].i];
-      const i0 = Math.round((cand.s - day.start) * 2);
-      const i1 = Math.round((cand.e - day.start) * 2);
+      const i0 = Math.round((cand.s - day.start) / day.step);
+      const i1 = Math.round((cand.e - day.start) / day.step);
       for (let t = i0; t < i1; t++) {
         cnt[t]++;
         if (info.lead) lead[t]++;
@@ -425,13 +479,10 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
       cost += diff < 0 ? -diff * W.SHORT : diff * W.OVER;
       if (day.leadReq[k] && lead[k] === 0) cost += W.LEAD;
     }
+    // 人力及值班的權重以半小時計，開收店能力則按次計。
+    cost *= day.step / 0.5;
     if (rules.openSkill && day.openCount > 0 && !openOk) cost += W.SKILL;
     if (rules.closeSkill && day.closeCount > 0 && !closeOk) cost += W.SKILL;
-    for (const [a, b] of conflicts) {
-      const sa = shiftAt(a, d);
-      const sb = shiftAt(b, d);
-      if (sa && sb && sa.s < sb.e && sb.s < sa.e) cost += W.HARD;
-    }
     return cost;
   }
 
@@ -450,41 +501,21 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     let weekend = 0;
     let shifts = 0;
     let cost = 0;
-    const week: (Shift | null)[] = [];
     for (let d = 0; d < 7; d++) {
       const sh = shiftAt(i, d);
-      week.push(sh);
       if (!sh) continue;
       hours += sh.h;
       workDays++;
       if (cellAt[i][d] >= 0) shifts++;
       if (sh.inStore && !days[d].closed) {
-        if (Math.abs(sh.s - days[d].start) < 1e-9) opens++;
-        if (Math.abs(sh.e - days[d].end) < 1e-9) closes++;
+        if (days[d].openCount > 0 && sh.s <= days[d].start && sh.e > days[d].start) opens++;
+        if (days[d].closeCount > 0 && sh.s < days[d].end && sh.e >= days[d].end) closes++;
       }
       if (d >= 5) weekend++;
     }
     cost += shifts * W.SHIFT;
-    if (hours > info.maxHours + 1e-9) cost += W.HARD * (1 + hours - info.maxHours);
     if (hours < info.minHours - 1e-9) cost += W.MIN * (info.minHours - hours);
     if (info.ft && hours > info.minHours) cost += W.FT_OVER * (hours - info.minHours);
-    if (workDays > info.maxDays) cost += W.HARD * (workDays - info.maxDays);
-
-    // 兩班間隔
-    for (let d = 0; d < 7; d++) {
-      const sh = week[d];
-      const before = d === 0 ? prev[i][6] : week[d - 1];
-      if (sh && before && 24 - before.e + sh.s < MIN_REST - 1e-9) cost += W.HARD;
-    }
-    if (week[6] && nextMon[i] && 24 - week[6].e + (nextMon[i] as Shift).s < MIN_REST - 1e-9) cost += W.HARD;
-
-    // 連續上班（含前一週）
-    let run = 0;
-    for (let d = 1; d <= 6; d++) run = prev[i][d] ? run + 1 : 0;
-    for (let d = 0; d < 7; d++) {
-      run = week[d] ? run + 1 : 0;
-      if (run > MAX_CONSECUTIVE) cost += W.HARD;
-    }
 
     H[i] = hours;
     DY[i] = workDays;
@@ -509,7 +540,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
       total += H[i];
       hi = Math.max(hi, infos[i].capacity);
     }
-    const clamp = (L: number, i: number) => Math.min(Math.max(L, Math.min(infos[i].minHours, infos[i].capacity)), infos[i].capacity);
+    const clamp = (L: number, i: number) => Math.min(Math.max(L, fairMin[i]), infos[i].capacity);
     let lo = 0;
     for (let it = 0; it < 30; it++) {
       const mid = (lo + hi) / 2;
@@ -600,6 +631,11 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     if (!changes.length) return false;
     const old = changes.map(([c]) => choice[c]);
     if (changes.every(([, k], j) => old[j] === k)) return false;
+    for (const [c, k] of changes) choice[c] = k;
+    if (changes.some(([c, k]) => k >= 0 && !canPlace(cells[c], k))) {
+      changes.forEach(([c], j) => (choice[c] = old[j]));
+      return false;
+    }
     const dSet = new Set<number>();
     const iSet = new Set<number>();
     for (const [c] of changes) {
@@ -612,22 +648,25 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     for (const i of iSet) oldEmp.set(i, [empCosts[i], H[i], DY[i], OP[i], CL[i], WK[i]]);
     const oldGlob = glob;
 
-    for (const [c, k] of changes) choice[c] = k;
     let delta = 0;
     for (const d of dSet) {
       const v = dayCost(d);
       delta += v - dayCosts[d];
       dayCosts[d] = v;
     }
+    let overLimit = false;
     for (const i of iSet) {
       const v = empCost(i);
       delta += v - empCosts[i];
       empCosts[i] = v;
+      if (H[i] > infos[i].maxHours + 1e-9 || DY[i] > infos[i].maxDays) overLimit = true;
     }
-    glob = globalCost();
-    delta += glob - oldGlob;
+    if (!overLimit) {
+      glob = globalCost();
+      delta += glob - oldGlob;
+    }
 
-    if (delta <= 0 || (temperature > 0 && rng() < Math.exp(-delta / temperature))) {
+    if (!overLimit && (delta <= 0 || (temperature > 0 && rng() < Math.exp(-delta / temperature)))) {
       total += delta;
       if (total < best - 1e-9) {
         best = total;
@@ -722,7 +761,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     if (needOpen && (r < 0.3 || !gaps.length)) return fillWith(d, (c) => c.s === day.start, (i) => infos[i].openSkill);
     if (needClose && (r < 0.6 || !gaps.length)) return fillWith(d, (c) => c.e === day.end, (i) => infos[i].closeSkill);
     const k = pick(gaps);
-    const t = day.start + k / 2;
+    const t = day.start + k * day.step;
     const needLead = day.leadReq[k] && leadBuf[d][k] === 0;
     return fillWith(d, (c) => c.s <= t + 1e-9 && c.e > t + 1e-9, needLead && rng() < 0.7 ? (i) => infos[i].lead : () => true);
   }
@@ -865,29 +904,35 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
 
   const issues: AutoIssue[] = [];
   const name = (i: number) => emps[i].nameEn || emps[i].nameZh;
-  let totalHours = 0;
+  let totalHours = supportHours;
 
   days.forEach((day, d) => {
+    for (const [a, b] of conflicts) {
+      // 跨日衝突列在後一日；若後一日為下週一，列在本週日。
+      if (overlaps(shiftAt(a, d), shiftAt(b, d)) || overnightClash(a, b, d) || (d === 6 && overnightClash(a, b, 7))) {
+        issues.push({ level: 'error', date: day.date, employeeId: null, message: `${name(a)} 和 ${name(b)} 被排在同一時段` });
+      }
+    }
     if (day.closed) return;
     const { openOk, closeOk } = countDay(d);
     const cnt = cntBuf[d];
     // 可上班人數（不考慮其他限制），用來說明為什麼排不滿
     const possible = new Array(day.n).fill(0);
     for (let k = 0; k < day.n; k++) {
-      const t = day.start + k / 2;
+      const t = day.start + k * day.step;
       possible[k] = day.fixedCnt[k];
       for (const c of cellsByDay[d]) if (cells[c].cands.some((cand) => cand.s <= t && cand.e > t)) possible[k]++;
     }
     const ranges: { from: number; to: number; need: number; have: number; possible: number; zone: string }[] = [];
     for (let k = 0; k < day.n; k++) {
       if (cnt[k] >= day.req[k]) continue;
-      const t = day.start + k / 2;
+      const t = day.start + k * day.step;
       const zone = t < day.open ? '開店' : t >= day.close ? '收店' : '營業';
       const last = ranges[ranges.length - 1];
       if (last && last.to === t && last.zone === zone && last.need === day.req[k] && last.have === cnt[k]) {
-        last.to = t + 0.5;
+        last.to = t + day.step;
         last.possible = Math.min(last.possible, possible[k]);
-      } else ranges.push({ from: t, to: t + 0.5, need: day.req[k], have: cnt[k], possible: possible[k], zone });
+      } else ranges.push({ from: t, to: t + day.step, need: day.req[k], have: cnt[k], possible: possible[k], zone });
     }
     for (const r of ranges) {
       const hint = r.possible < r.need ? `（這段時間只有 ${r.possible} 人可以上班）` : '';
@@ -915,17 +960,10 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
             level: 'warn',
             date: day.date,
             employeeId: null,
-            message: `${clock(day.start + from / 2)}–${clock(day.start + k / 2)} 沒有具備「${rules.leadSkill}」的人在場`,
+            message: `${clock(day.start + from * day.step)}–${clock(day.start + k * day.step)} 沒有具備「${rules.leadSkill}」的人在場`,
           });
           from = -1;
         }
-      }
-    }
-    for (const [a, b] of conflicts) {
-      const sa = shiftAt(a, d);
-      const sb = shiftAt(b, d);
-      if (sa && sb && sa.s < sb.e && sb.s < sa.e) {
-        issues.push({ level: 'error', date: day.date, employeeId: null, message: `${name(a)} 和 ${name(b)} 被排在同一時段` });
       }
     }
   });
@@ -956,17 +994,35 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     }
   }
 
-  // 本週在店總工時（含支援人員與保留的班）
-  for (const entry of input.entries) {
-    if (!inWeek.has(entry.date) || !isInStore(entry) || entry.training) continue;
-    if (entry.employeeId !== null && empIndex.has(entry.employeeId)) continue;
-    totalHours += (entry.end as number) - (entry.start as number) - (entry.breakHours ?? autoBreak((entry.end as number) - (entry.start as number), settings));
+  function checkFixed(info: EmpInfo, i: number, d: number, sh: Shift) {
+    const day = days[d];
+    const issue = (message: string) => issues.push({ level: 'error', date: day.date, employeeId: info.emp.id, message });
+    const window = windowFor(info, day);
+    if (info.emp.hireDate && day.date < info.emp.hireDate) issue('保留班早於到職日');
+    else if (!window || sh.s < window.start || sh.e > window.end) issue('保留班不在可上班時間內');
+    if (sh.inStore && !day.closed) {
+      if (!info.canOpen && day.openCount > 0 && sh.s < earliest(info, day)) issue('保留班與不能開店的設定衝突');
+      if (!info.canClose && day.closeCount > 0 && sh.e > latest(info, day)) issue('保留班與不能收店的設定衝突');
+    }
+    const before = fixedAt(i, d - 1);
+    const after = fixedAt(i, d + 1);
+    const checkRest = (rest: number, label: string) => {
+      if (rest < 0) issue(`保留班與${label}重疊 ${-rest} 小時`);
+      else if (rest < MIN_REST - 1e-9) issue(`保留班與${label}間隔 ${rest} 小時，少於 ${MIN_REST} 小時`);
+    };
+    if (before) checkRest(24 - before.e + sh.s, '前一班');
+    if (d === 6 && after) checkRest(24 - sh.e + after.s, '下週一');
+    if ((d === 6 || !after) && adjacentDays(i, d, -1, fixedAt) + adjacentDays(i, d, 1, fixedAt) >= MAX_CONSECUTIVE) {
+      issue(`保留班造成連續上班超過 ${MAX_CONSECUTIVE} 天`);
+    }
   }
 
   const stats: AutoEmployeeStat[] = infos.map((info, i) => {
     for (let d = 0; d < 7; d++) {
       const sh = shiftAt(i, d);
       if (sh?.inStore) totalHours += sh.h;
+      const kept = fixed[i][d];
+      if (kept) checkFixed(info, i, d, kept);
     }
     if (H[i] < info.minHours - 1e-9) {
       const why = info.capacity < info.minHours - 1e-9 ? '（可上班的時間不夠）' : '';

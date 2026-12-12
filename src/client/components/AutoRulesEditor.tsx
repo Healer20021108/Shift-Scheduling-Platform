@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { WEEKDAY_ZH } from '../../shared/dates';
 import type { TimeFormat } from '../../shared/time';
 import type { AutoRules, Employee, EmployeePair } from '../../shared/types';
+import { SettingNumber } from './SettingNumber';
 import { Icon, TimeSelect } from './ui';
 
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
@@ -11,18 +12,25 @@ export function AutoRulesEditor({
   rules,
   onChange,
   skills,
+  closed,
   employees,
   fmt,
 }: {
   rules: AutoRules;
   onChange: (r: AutoRules) => void;
   skills: string[];
+  closed: boolean[];
   employees: Employee[];
   fmt: TimeFormat;
 }) {
   const set = <K extends keyof AutoRules>(k: K, v: AutoRules[K]) => onChange({ ...rules, [k]: v });
   const num = (k: 'openPrep' | 'closeAfter' | 'minShiftHours' | 'maxShiftHours' | 'maxDaysPerWeek' | 'ftMinHours' | 'ftMaxHours' | 'ptMaxHours') => (
-    <input inputMode="decimal" value={String(rules[k])} onChange={(e) => set(k, Number(e.target.value) || 0)} aria-label={k} />
+    <SettingNumber
+      value={rules[k]}
+      integer={k === 'maxDaysPerWeek'}
+      label={k === 'openPrep' ? '開店前準備時數' : k === 'closeAfter' ? '打烊後收店時數' : undefined}
+      onChange={(value) => set(k, value)}
+    />
   );
   const skillSelect = (k: 'openSkill' | 'closeSkill' | 'leadSkill', label: string) => (
     <select value={rules[k]} onChange={(e) => set(k, e.target.value)} aria-label={label}>
@@ -39,12 +47,14 @@ export function AutoRulesEditor({
       {ALL_DAYS.map((d) => (
         <label key={d}>
           <span className={d >= 5 ? 'weekend' : ''}>{WEEKDAY_ZH[d]}</span>
-          <input
-            inputMode="numeric"
-            value={String(rules[k][d])}
-            onChange={(e) => set(k, rules[k].map((v, i) => (i === d ? Math.max(0, Math.round(Number(e.target.value) || 0)) : v)))}
-            aria-label={`星期${WEEKDAY_ZH[d]}`}
+          <SettingNumber
+            integer
+            disabled={closed[d] && Number.isInteger(rules[k][d]) && rules[k][d] >= 0 && rules[k][d] <= 50}
+            value={rules[k][d]}
+            onChange={(value) => set(k, rules[k].map((v, i) => (i === d ? value : v)))}
+            label={`星期${WEEKDAY_ZH[d]}${k === 'openCount' ? '開店' : '收店'}人數`}
           />
+          {closed[d] && <small>公休</small>}
         </label>
       ))}
     </div>
@@ -52,7 +62,7 @@ export function AutoRulesEditor({
 
   const nameOf = (id: number) => {
     const e = employees.find((x) => x.id === id);
-    return e ? e.nameEn || e.nameZh : '（已刪除）';
+    return e ? (e.nameEn || e.nameZh) + (e.active ? '' : '（已停用）') : '（已刪除）';
   };
 
   return (
@@ -85,7 +95,7 @@ export function AutoRulesEditor({
             {skillSelect('closeSkill', '收店需要的能力')}
           </div>
         </div>
-        <p className="hint">員工可以在「員工」頁設定「不能開店／不能收店」。</p>
+        <p className="hint">準備與收店時間以半小時為單位。人數填 0 會取消當天該項需求。若時間填 0 且有指定人數，會檢查營業的第一或最後半小時。</p>
       </section>
 
       <section className="card">
@@ -95,7 +105,7 @@ export function AutoRulesEditor({
           {skillSelect('leadSkill', '值班能力')}
           <span>的人</span>
         </div>
-        <p className="hint">基本人力請在上方「每個時段最少人力」設定；下面可以加上需要更多人的尖峰時段。</p>
+        <p className="hint">尖峰只在營業時間內生效。和其他尖峰或特殊日重疊時，採用最高人數。</p>
         <div className="peak-list">
           {rules.peaks.map((p, i) => (
             <div key={i} className="peak-row">
@@ -120,17 +130,17 @@ export function AutoRulesEditor({
                 ))}
               </div>
               <span className="peak-time">
-                <TimeSelect label="開始" value={p.from} fmt={fmt} onChange={(v) => set('peaks', rules.peaks.map((x, j) => (j === i ? { ...x, from: v } : x)))} />
+                <TimeSelect label="開始" to={29.5} value={p.from} fmt={fmt} onChange={(v) => set('peaks', rules.peaks.map((x, j) => (j === i ? { ...x, from: v } : x)))} />
                 <span>–</span>
-                <TimeSelect label="結束" value={p.to} fmt={fmt} to={26} onChange={(v) => set('peaks', rules.peaks.map((x, j) => (j === i ? { ...x, to: v } : x)))} />
+                <TimeSelect label="結束" value={p.to} fmt={fmt} to={30} onChange={(v) => set('peaks', rules.peaks.map((x, j) => (j === i ? { ...x, to: v } : x)))} />
               </span>
               <span className="peak-min">
                 至少
-                <input
-                  inputMode="numeric"
-                  value={String(p.min)}
-                  aria-label="人數"
-                  onChange={(e) => set('peaks', rules.peaks.map((x, j) => (j === i ? { ...x, min: Math.max(0, Math.round(Number(e.target.value) || 0)) } : x)))}
+                <SettingNumber
+                  integer
+                  value={p.min}
+                  label={`第 ${i + 1} 組尖峰人數`}
+                  onChange={(min) => set('peaks', rules.peaks.map((x, j) => (j === i ? { ...x, min } : x)))}
                 />
                 人
               </span>
@@ -149,11 +159,11 @@ export function AutoRulesEditor({
         <h2>班別與工時上限</h2>
         <div className="field-row">
           <label className="field">
-            <span>每個班最短（小時）</span>
+            <span>每班最短（含休息）</span>
             {num('minShiftHours')}
           </label>
           <label className="field">
-            <span>每個班最長（含休息）</span>
+            <span>每班最長（含休息）</span>
             {num('maxShiftHours')}
           </label>
           <label className="field">
@@ -175,7 +185,7 @@ export function AutoRulesEditor({
             {num('ptMaxHours')}
           </label>
         </div>
-        <p className="hint">這些是預設值，每位員工可以在「員工」頁個別調整。兩班間隔至少 11 小時、不連續上班超過 6 天會自動遵守。</p>
+        <p className="hint">每班長度以半小時為單位。每週工時會扣除休息，員工個別設定優先。兩班至少間隔 11 小時，最多連續上班 6 天。</p>
       </section>
 
       <section className="card">
@@ -185,7 +195,7 @@ export function AutoRulesEditor({
           hint="同一天的上班時間不會重疊。"
           pairs={rules.conflicts}
           onChange={(v) => set('conflicts', v)}
-          employees={employees}
+          employees={employees.filter((e) => e.active)}
           nameOf={nameOf}
           verb="不排在同一時段"
           clash={{ pairs: rules.together, message: '這兩人已設定「要一起上班」' }}
@@ -195,7 +205,7 @@ export function AutoRulesEditor({
           hint="同一天上班，而且上班時間重疊（時數少的人整個班都在另一人的班內），例如帶新人、一起通勤。"
           pairs={rules.together}
           onChange={(v) => set('together', v)}
-          employees={employees}
+          employees={employees.filter((e) => e.active)}
           nameOf={nameOf}
           verb="一起上班"
           clash={{ pairs: rules.conflicts, message: '這兩人已設定「不能排在一起」' }}
@@ -205,7 +215,7 @@ export function AutoRulesEditor({
           hint="休假日對齊：上班天數多的人休假那天，另一人也休。上班時段不限。"
           pairs={rules.offTogether}
           onChange={(v) => set('offTogether', v)}
-          employees={employees}
+          employees={employees.filter((e) => e.active)}
           nameOf={nameOf}
           verb="一起休假"
         />

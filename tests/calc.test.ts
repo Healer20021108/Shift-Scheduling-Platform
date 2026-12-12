@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { coverage, entryHours, laborMetrics, scheduleWarnings, suggestDuty, summarizeDay, summarizeEmployeeMonth } from '../src/shared/calc';
 import { addDays, monthDates, startOfWeek, weekdayIndex } from '../src/shared/dates';
+import { formatHours, formatTime } from '../src/shared/time';
 import { defaultSettings, type Employee } from '../src/shared/types';
 import { makeEmployee, makeOff, makeShift } from './helpers';
 
@@ -65,18 +66,57 @@ describe('每日統計與人力指標', () => {
     // 員工 200 元（含外派），支援人員以平均時薪 190 計
     expect(m.estLaborCost).toBe((16 + 5.5) * 200 + 7.5 * 190);
   });
+  const basic = defaultSettings();
+  basic.auto.peaks = [];
+  basic.auto.openPrep = basic.auto.closeAfter = 0;
+  it('每半小時比較開店、尖峰、特殊日和收店需求，不把訓練或外派算成在崗人力', () => {
+    const special = { storeId: 1, date: d, name: '活動', from: 13, to: 15, minStaff: 4, note: '' };
+    const { slots, gaps } = coverage(d, 0, [
+      shift(1, d, 9, 22.5), shift(null, d, 10, 21.5),
+      shift(2, d, 9, 22.5, { training: true }), shift(3, d, 9, 22.5, { location: '其他分店' }),
+    ], s, special);
+    expect(slots[0]).toEqual({ time: 9, need: 2, count: 1 });
+    expect(gaps).toEqual([
+      { from: 9, to: 10, minCount: 1, need: 2 },
+      { from: 11.5, to: 13, minCount: 2, need: 3 },
+      { from: 13, to: 15, minCount: 2, need: 4 },
+      { from: 21.5, to: 22.5, minCount: 1, need: 2 },
+    ]);
+  });
+  it('找出半小時內的交接空窗，連續交接不會重複或漏算', () => {
+    const settings = defaultSettings();
+    settings.businessHours[0] = { open: 9, close: 14.5, closed: false };
+    settings.auto.peaks = [];
+    settings.minStaff = settings.auto.openCount[0] = settings.auto.closeCount[0] = 1;
+    settings.auto.openPrep = settings.auto.closeAfter = 0;
+    const first = shift(1, d, 9, 11.25);
+    expect(coverage(d, 0, [first, shift(2, d, 11.5, 14.25)], settings).gaps).toEqual([
+      { from: 11.25, to: 11.5, need: 1, minCount: 0 },
+      { from: 14.25, to: 14.5, need: 1, minCount: 0 },
+    ]);
+    const full = coverage(d, 0, [first, shift(2, d, 11.25, 14.5)], settings);
+    expect(full.gaps).toEqual([]);
+    expect(full.slots.every((slot) => slot.count === 1)).toBe(true);
+  });
+
+  it('保留 15 分鐘的顯示精度', () => {
+    expect(formatTime(9.25)).toBe('9.25');
+    expect(formatHours(5.75)).toBe('5.75');
+    expect(formatHours(8)).toBe('8.0');
+    expect(formatTime(25.75, 'clock')).toBe('25:45');
+  });
   it('找出人力不足的時段', () => {
-    const { gaps } = coverage(d, 0, [shift(1, d, 10, 21.5), shift(2, d, 12, 21.5)], s);
+    const { gaps } = coverage(d, 0, [shift(1, d, 10, 21.5), shift(2, d, 12, 21.5)], basic);
     expect(gaps).toEqual([{ from: 10, to: 12, minCount: 1, need: 2 }]);
   });
   it('特殊日的時段要求較多人力', () => {
     const special = { storeId: 1, date: d, name: '聖誕節', from: 14, to: 18, minStaff: 3, note: '' };
-    const { gaps, slots } = coverage(d, 0, [shift(1, d, 10, 21.5), shift(2, d, 10, 21.5)], s, special);
+    const { gaps, slots } = coverage(d, 0, [shift(1, d, 10, 21.5), shift(2, d, 10, 21.5)], basic, special);
     expect(gaps).toEqual([{ from: 14, to: 18, minCount: 2, need: 3 }]);
     expect(slots.find((x) => x.time === 13.5)!.need).toBe(2);
     expect(slots.find((x) => x.time === 14)!.need).toBe(3);
     // 平常不足和特殊日不足分開列
-    const empty = coverage(d, 0, [], s, special).gaps;
+    const empty = coverage(d, 0, [], basic, special).gaps;
     expect(empty.map((g) => [g.from, g.to, g.need])).toEqual([
       [10, 14, 2],
       [14, 18, 3],

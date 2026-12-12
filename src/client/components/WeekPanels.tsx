@@ -27,10 +27,13 @@ export function MetricsPanel({ meta, metrics, onSaved }: { meta: WeekMeta; metri
   const dirty =
     revenue !== (meta.revenueForecast?.toString() ?? '') || dutyManager !== meta.dutyManager || remarks !== meta.remarks;
 
+  const rawRevenue = revenue.trim().replace(/^\$\s*/, '');
+  const value = revenue.trim() === '' ? null : Number(rawRevenue.replaceAll(',', ''));
+  const invalid = value !== null && (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(rawRevenue) || !Number.isFinite(value));
   async function save() {
-    const value = revenue.trim() === '' ? null : Number(revenue.replace(/[,\s$]/g, ''));
+    if (invalid) return;
     const m = await run(
-      () => api.saveWeek({ ...meta, revenueForecast: value !== null && Number.isFinite(value) ? value : null, dutyManager, remarks }),
+      () => api.saveWeek({ ...meta, revenueForecast: value, dutyManager, remarks }),
       '已儲存',
     );
     if (m) onSaved(m);
@@ -42,7 +45,8 @@ export function MetricsPanel({ meta, metrics, onSaved }: { meta: WeekMeta; metri
       <div className="metrics-inputs">
         <label className="field">
           <span>預估週營業額</span>
-          <input inputMode="numeric" value={revenue} onChange={(e) => setRevenue(e.target.value)} placeholder="例如 185000" disabled={!canEdit} />
+          {invalid && <small className="error-text">請輸入有效營業額</small>}
+          <input inputMode="numeric" aria-invalid={invalid} value={revenue} onChange={(e) => setRevenue(e.target.value)} placeholder="例如 185000" disabled={!canEdit} />
         </label>
         <label className="field">
           <span>值班主管</span>
@@ -53,7 +57,7 @@ export function MetricsPanel({ meta, metrics, onSaved }: { meta: WeekMeta; metri
           <input value={remarks} onChange={(e) => setRemarks(e.target.value)} disabled={!canEdit} placeholder="例如：交接表、信差袋記得繳回" />
         </label>
         {canEdit && dirty && (
-          <button className="btn primary" onClick={save}>
+          <button className="btn primary" onClick={save} disabled={invalid}>
             儲存
           </button>
         )}

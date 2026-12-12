@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Employee, Store } from '../shared/types';
 import type { TimeFormat } from '../shared/time';
 import { api, setUnauthorizedHandler, tokenStore } from './api';
@@ -41,7 +41,9 @@ const TIME_KEY = 'shift.timeFormat';
 export function AppProvider({ children }: { children: ReactNode }) {
   const [stores, setStores] = useState<Store[]>([]);
   const [storeId, setStoreId] = useState<number | null>(() => Number(localStorage.getItem(STORE_KEY)) || null);
-  const [allEmployees, setAllEmployees] = useState<Employee[]>([]);
+  const [loadedEmployees, setLoadedEmployees] = useState<Employee[]>([]);
+  const employeeRequest = useRef(0);
+  const allEmployees = useMemo(() => loadedEmployees.filter((e) => e.storeId === storeId), [loadedEmployees, storeId]);
   const [authRequired, setAuthRequired] = useState(false);
   const [canEdit, setCanEdit] = useState(false);
   const [timeFormat, setTimeFormatState] = useState<TimeFormat>(() =>
@@ -80,8 +82,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const store = useMemo(() => stores.find((s) => s.id === storeId) ?? null, [stores, storeId]);
 
   const reloadEmployees = useCallback(async () => {
-    if (!storeId) return setAllEmployees([]);
-    setAllEmployees(await api.employees(storeId));
+    const request = ++employeeRequest.current;
+    const list = storeId ? await api.employees(storeId) : [];
+    if (request === employeeRequest.current) setLoadedEmployees(list);
   }, [storeId]);
 
   useEffect(() => {

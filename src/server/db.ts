@@ -211,6 +211,30 @@ const toDayNote = (r: Row): DayNote => ({
 
 export type Repo = ReturnType<typeof createRepo>;
 
+const PAIR_KEYS = ['conflicts', 'together', 'offTogether'] as const;
+
+/** 搭配只屬於原門市。停用員工仍屬於該店，重新啟用時可以沿用。 */
+function filterEmployeePairs(db: SqlDatabase, settings: StoreSettings, storeId?: number): StoreSettings {
+  const rules = settings.auto;
+  if (!PAIR_KEYS.some((key) => rules[key].length)) return settings;
+  const rows = storeId === undefined ? [] : (db.prepare('SELECT id FROM employees WHERE store_id = ?').all(storeId) as Row[]);
+  const ids = new Set(rows.map((r) => Number(r.id)));
+  const auto = { ...rules };
+  let changed = false;
+  for (const key of PAIR_KEYS) {
+    auto[key] = rules[key].filter((p) => p && p.a !== p.b && ids.has(p.a) && ids.has(p.b));
+    if (auto[key].length !== rules[key].length) changed = true;
+  }
+  return changed ? { ...settings, auto } : settings;
+}
+
+function cleanStoredPairs(db: SqlDatabase, store: Store) {
+  const settings = filterEmployeePairs(db, store.settings, store.id);
+  if (settings !== store.settings) {
+    db.prepare('UPDATE stores SET settings = ? WHERE id = ?').run(JSON.stringify(settings), store.id);
+  }
+}
+
 /** 建立資料表，並補上舊版資料庫缺少的欄位 */
 export function initDatabase<T extends SqlDatabase>(db: T): T {
   db.exec('PRAGMA foreign_keys = ON;');
@@ -219,6 +243,8 @@ export function initDatabase<T extends SqlDatabase>(db: T): T {
   for (const [name, type] of EMPLOYEE_COLUMNS) {
     if (!existing.has(name)) db.exec(`ALTER TABLE employees ADD COLUMN ${name} ${type}`);
   }
+  // 舊版備份可能留有已刪除員工的搭配。要在 SQLite 重新分配相同 id 前清理。
+  for (const row of db.prepare('SELECT * FROM stores').all() as Row[]) cleanStoredPairs(db, toStore(row));
   return db;
 }
 
@@ -262,11 +288,13 @@ export function createRepo(db: SqlDatabase) {
       return r ? toStore(r) : null;
     },
     createStore(name: string, settings: StoreSettings): Store {
-      const res = db.prepare('INSERT INTO stores (name, settings) VALUES (?, ?)').run(name, JSON.stringify(settings));
+      const filtered = filterEmployeePairs(db, settings);
+      const res = db.prepare('INSERT INTO stores (name, settings) VALUES (?, ?)').run(name, JSON.stringify(filtered));
       return repo.getStore(Number(res.lastInsertRowid)) as Store;
     },
     updateStore(id: number, name: string, settings: StoreSettings): Store | null {
-      db.prepare('UPDATE stores SET name = ?, settings = ? WHERE id = ?').run(name, JSON.stringify(settings), id);
+      const filtered = filterEmployeePairs(db, settings, id);
+      db.prepare('UPDATE stores SET name = ?, settings = ? WHERE id = ?').run(name, JSON.stringify(filtered), id);
       return repo.getStore(id);
     },
     deleteStore(id: number): void {
@@ -332,7 +360,13 @@ export function createRepo(db: SqlDatabase) {
       });
     },
     deleteEmployee(id: number): void {
-      db.prepare('DELETE FROM employees WHERE id = ?').run(id);
+      tx(() => {
+        const employee = repo.getEmployee(id);
+        if (!employee) return;
+        db.prepare('DELETE FROM employees WHERE id = ?').run(id);
+        const store = repo.getStore(employee.storeId);
+        if (store) cleanStoredPairs(db, store);
+      });
     },
 
     // ---------- 班表 ----------

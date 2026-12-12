@@ -46,6 +46,7 @@ export function MonthView({ month }: { month: string | null }) {
 
   useEffect(() => {
     setData(null);
+    setMeta(null);
     run(load);
   }, [load, run]);
 
@@ -254,31 +255,43 @@ export function MonthView({ month }: { month: string | null }) {
 }
 
 function FtTargets({ meta, ftHours, ftOffDays, onSaved }: { meta: MonthMeta; ftHours: number; ftOffDays: number; onSaved: (m: MonthMeta) => void }) {
-  const { canEdit, run } = useApp();
+  const { canEdit, run, store } = useApp();
   const [h, setH] = useState(String(ftHours));
   const [d, setD] = useState(String(ftOffDays));
   useEffect(() => {
     setH(String(ftHours));
     setD(String(ftOffDays));
-  }, [ftHours, ftOffDays]);
+  }, [ftHours, ftOffDays, meta.month]);
   const dirty = h !== String(ftHours) || d !== String(ftOffDays);
+  const days = monthDates(meta.month).length;
+  const error = d.trim() && (!/^\d+$/.test(d.trim()) || Number(d) > days)
+    ? `本月休假請填 0～${days} 的整數`
+    : h.trim() && (!/^\d+(?:\.\d*)?$/.test(h.trim()) || !Number.isInteger(Number(h) * 4) || Number(h) > 400)
+      ? '月工時請填 0～400，以 15 分鐘為單位' : '';
   async function save() {
-    const r = await run(() => api.saveMonth({ ...meta, ftHours: Number(h) || 0, ftOffDays: Number(d) || 0 }), '已儲存');
-    if (r) onSaved(r);
+    if (error) return;
+    const hours = h === String(ftHours) ? meta.ftHours : h.trim() === '' ? null : Number(h);
+    const offDays = d === String(ftOffDays) ? meta.ftOffDays : d.trim() === '' ? null : Number(d);
+    const r = await run(() => api.saveMonth({ ...meta, ftHours: hours, ftOffDays: offDays }), '已儲存');
+    if (r) {
+      setH(String(hours ?? store!.settings.ftMonthlyHours));
+      setD(String(offDays ?? store!.settings.ftMonthlyOffDays));
+      onSaved(r);
+    }
   }
   return (
     <div className="ft-targets">
       <span className="badge">正職</span>本月休
       <input inputMode="numeric" value={d} onChange={(e) => setD(e.target.value)} disabled={!canEdit} aria-label="正職本月休假天數" />
       天、工時
-      <input inputMode="numeric" value={h} onChange={(e) => setH(e.target.value)} disabled={!canEdit} aria-label="正職本月工時" />
+      <input inputMode="decimal" value={h} onChange={(e) => setH(e.target.value)} disabled={!canEdit} aria-label="正職本月工時" />
       小時
       {canEdit && dirty && (
-        <button className="btn small primary" onClick={save}>
+        <button className="btn small primary" disabled={!!error} onClick={save}>
           儲存
         </button>
       )}
-      <span className="muted hide-phone">（與目標不符的數字會以紅色標示）</span>
+      {error ? <span className="error-text">{error}</span> : <span className="muted">清空可恢復門市預設</span>}
     </div>
   );
 }

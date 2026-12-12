@@ -469,7 +469,7 @@ function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote }: 
             <td className="total-col">{formatHours(view.metrics.scheduledHours)}</td>
           </tr>
           <tr className="no-print">
-            <th className="sticky-col">人力分布</th>
+            <th className="sticky-col" title="含開收店及外援，不含外派與教育訓練">人力分布</th>
             {view.coverages.map((c, i) => (
               <td key={dates[i]}>
                 <CoverageMini slots={c.slots} gaps={c.gaps} fmt={fmt} />
@@ -609,8 +609,9 @@ function PhoneWeek({
               <div className="coverage-big">
                 <CoverageMini slots={cov.slots} gaps={cov.gaps} fmt={fmt} />
                 <div className="coverage-axis">
-                  <span>{formatTime(bh.open, fmt)}</span>
-                  <span>{formatTime(bh.close, fmt)}</span>
+                  <span>{formatTime(cov.slots[0].time, fmt)}</span>
+                  <span>含開收店，不含外派與訓練</span>
+                  <span>{formatTime(cov.end, fmt)}</span>
                 </div>
                 {cov.gaps.length > 0 && (
                   <p className="gap-text">

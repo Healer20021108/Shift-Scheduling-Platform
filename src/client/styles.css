@@ -1034,14 +1034,14 @@ tfoot tr.strong td {
   height: 26px;
   display: flex;
   align-items: flex-end;
-  gap: 1px;
+  gap: 0;
   padding: 0 4px;
 }
 .coverage-mini span {
   flex: 1;
   background: #9fb6d6;
   border-radius: 1px 1px 0 0;
-  min-width: 1px;
+  min-width: 0;
 }
 .coverage-mini span.low {
   background: var(--red);
@@ -2757,4 +2757,65 @@ th .special-badge {
   align-self: center;
   font-size: 9px;
   padding: 0 3px;
+}
+
+/* 長表單編輯時持續顯示儲存狀態和檢查結果 */
+.settings-save {
+  position: sticky;
+  top: calc(54px + env(safe-area-inset-top));
+  z-index: 12;
+  padding: 8px 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+.settings-save h1 { margin-right: auto; }
+.settings-error {
+  flex-basis: 100%;
+  color: var(--red);
+  font-size: 14px;
+}
+.settings input[aria-invalid='true'] { border-color: var(--red); }
+.settings .rule-line input { width: 68px; }
+.settings .peak-min input { width: 56px; }
+.settings .day-counts input { min-width: 0; padding: 4px 1px; }
+.settings .day-counts label { min-width: 0; }
+.settings .template-row input { min-width: 0; flex: 0 1 130px; }
+.settings .template-row select { min-width: 0; flex: 0 1 104px; }
+.settings-group, #special-days { scroll-margin-top: 136px; }
+.demand-summary {
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-variant-numeric: tabular-nums;
+}
+.demand-summary h3 {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 16px;
+}
+.demand-summary h3 strong { color: var(--navy-2); }
+.demand-summary .hint { margin: 5px 0 12px; }
+.demand-day {
+  display: grid;
+  grid-template-columns: 28px 110px 64px 1fr;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  font-size: 13px;
+}
+.demand-hours { position: relative; text-align: right; }
+.demand-hours i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 4px;
+  background: #dceaf8;
+}
+.demand-hours b { padding: 0 6px; position: relative; color: var(--navy); }
+@media (max-width: 719px) {
+  .demand-day { grid-template-columns: 20px 93px 42px 1fr; gap: 4px; font-size: 12px; }
+  .demand-summary { padding: 12px; }
+  .settings .template-row select, .settings .hours-row select { padding-inline: 3px; }
 }

@@ -1,0 +1,110 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  AvailabilityInput,
+  commonAvailability,
+  conflictsWithShift,
+  invalidWindow,
+} from '../src/client/components/availability';
+import { employeeInputs } from '../src/client/views/employeeInputs';
+import { AvailabilityView } from '../src/client/views/AvailabilityView';
+import { ALL_DAY, defaultSettings, type DayAvailability } from '../src/shared/types';
+import { makeEmployee, makeOff, makeShift } from './helpers';
+
+vi.mock('../src/client/context', () => ({
+  useApp: () => ({
+    store: { id: 1, settings: defaultSettings() },
+    allEmployees: [makeEmployee(1), makeEmployee(2, { active: false }), makeEmployee(3, { storeId: 2 })],
+    canEdit: true,
+    timeFormat: 'clock',
+  }),
+}));
+
+describe('員工排班參數', () => {
+  const blank = { wage: '', minH: '', maxH: '', maxD: '' };
+
+  it('空白沿用各類型的門市預設，0 保留為明確上限', () => {
+    const settings = defaultSettings();
+    settings.auto.ftMinHours = 36;
+    settings.auto.ptMaxHours = 25;
+    expect(employeeInputs(blank, 'FT', settings).hint).toContain('36～');
+    expect(employeeInputs(blank, 'PT', settings).hint).toContain('0～25');
+    const result = employeeInputs({ ...blank, wage: ' 206.5 ', maxD: '0' }, 'PT', settings);
+    expect(result.values).toEqual({ hourlyWage: 206.5, minWeeklyHours: null, maxWeeklyHours: null, maxDaysPerWeek: 0 });
+    expect(result.hint).toContain('不會自動排');
+  });
+
+  it('拒絕無效數字、半天、超過上限與個人上下限矛盾', () => {
+    for (const input of [{ wage: '2O0' }, { wage: '-1' }, { maxD: '3.5' }, { maxD: '8' }, { minH: '85' }, { maxH: 'abc' }, { minH: '20', maxH: '18' }]) {
+      const result = employeeInputs({ ...blank, ...input }, 'PT', defaultSettings());
+      expect(result.values).toBeNull();
+      expect(Object.keys(result.errors)).not.toHaveLength(0);
+    }
+  });
+
+  it('個人上限優先於門市最低工時，工時不可達時提示但允許儲存', () => {
+    const settings = defaultSettings();
+    settings.auto.ftMinHours = 40;
+    settings.auto.maxShiftHours = 8.5;
+    settings.breakLength = 0.5;
+    const capped = employeeInputs({ ...blank, maxH: '28' }, 'FT', settings);
+    expect(capped.values?.maxWeeklyHours).toBe(28);
+    expect(capped.hint).toContain('28 小時為上限');
+    const short = employeeInputs({ ...blank, maxD: '4' }, 'FT', settings);
+    expect(short.hint).toContain('最多可排 32 小時');
+    expect(short.values?.maxDaysPerWeek).toBe(4);
+    settings.auto.minShiftHours = 4;
+    expect(employeeInputs({ ...blank, maxH: '2' }, 'PT', settings).hint).toContain('不足以安排一個班次');
+  });
+});
+
+describe('可上班月曆', () => {
+  const late: DayAvailability = { kind: 'window', from: 17.25, to: 24.75 };
+  const none: DayAvailability = { kind: 'none', from: null, to: null };
+
+  it('停用、跨店或不存在的員工不會誤開其他人的月曆', () => {
+    const render = (employeeId: number) => renderToStaticMarkup(createElement(AvailabilityView, { employeeId, month: '2026-12' }));
+    expect(render(2)).toContain('E2 的可上班時間');
+    expect(render(2)).toContain('員工已停用');
+    expect(render(3)).toContain('找不到這位員工');
+    expect(render(99)).not.toContain('E1 的可上班時間');
+  });
+
+  it('選取同一種設定會帶入原值，混合多選要重新指定', () => {
+    expect(commonAvailability([late])).toEqual(late);
+    expect(commonAvailability([late, { ...late }])).toEqual(late);
+    expect(commonAvailability([late, { ...late, to: 22 }])).toBeNull();
+    expect(commonAvailability([ALL_DAY, none])).toBeNull();
+    expect(commonAvailability([])).toBeNull();
+  });
+
+  it('跨日時段可用，結束早於開始或等於開始會擋下', () => {
+    expect(invalidWindow(late)).toBe(false);
+    expect(invalidWindow({ ...late, to: 0.75 })).toBe(true);
+    expect(invalidWindow({ ...late, to: 17.25 })).toBe(true);
+    expect(invalidWindow({ ...late, from: null })).toBe(false);
+  });
+
+  it('可選 15 分鐘與跨日時間，並顯示自動排班實際可用的時段', () => {
+    const html = renderToStaticMarkup(createElement(AvailabilityInput, { value: late, fmt: 'clock', onChange: () => {} }));
+    expect(html).toContain('17:15');
+    expect(html).toContain('24:45');
+    expect(html).toContain('17:30–24:30');
+    const short = renderToStaticMarkup(createElement(AvailabilityInput, {
+      value: { ...late, to: 21.25 }, fmt: 'decimal', onChange: () => {}, minShiftHours: 4,
+    }));
+    expect(short).toContain('不足最短班 4 小時');
+  });
+
+  it('比對已排班，支援單邊時段、相同邊界與休假', () => {
+    const day = '2026-12-18';
+    const shift = makeShift(1, day, 17.25, 24.75);
+    expect(conflictsWithShift(late, shift)).toBe(false);
+    expect(conflictsWithShift({ ...late, from: 18, to: null }, shift)).toBe(true);
+    expect(conflictsWithShift({ ...late, from: null, to: 24 }, shift)).toBe(true);
+    expect(conflictsWithShift(none, shift)).toBe(true);
+    expect(conflictsWithShift(none, makeOff(1, day))).toBe(false);
+    expect(conflictsWithShift(ALL_DAY, shift)).toBe(false);
+  });
+});

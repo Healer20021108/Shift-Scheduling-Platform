@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { autoBreak, entryHours, scheduleWarnings, shiftSpan } from '../../shared/calc';
+import { autoBreak, entryHours, scheduleWarnings, shiftSpan, staffingDemand } from '../../shared/calc';
 import { WEEKDAY_ZH, weekdayIndex, shortDate, addDays } from '../../shared/dates';
 import { formatHours, formatTime } from '../../shared/time';
 import { ENTRY_TYPE_LABEL, type Employee, type Entry, type EntryInput, type EntryType } from '../../shared/types';
@@ -37,7 +37,7 @@ export function EntryEditor({
   const { date, employee, entry } = target;
   const isGuest = !employee;
   const weekday = weekdayIndex(date);
-  const bh = settings.businessHours[weekday];
+  const demand = staffingDemand(settings, weekday);
 
   const [type, setType] = useState<EntryType>(entry?.type ?? 'shift');
   const [start, setStart] = useState<number | null>(entry?.start ?? null);
@@ -65,8 +65,9 @@ export function EntryEditor({
     training: type === 'shift' && training,
     note: note.trim(),
   };
-  const valid = type !== 'shift' || (start !== null && end !== null && end > start);
-  const span = valid ? shiftSpan(draft) : 0;
+  const span = shiftSpan(draft);
+  const breakInvalid = span > 0 && (breakHours ?? autoBreak(span, settings)) >= span;
+  const valid = type !== 'shift' || (span > 0 && !breakInvalid);
   const hours = valid ? entryHours(draft, settings) : 0;
 
   const warnings = useMemo(() => {
@@ -174,11 +175,11 @@ export function EntryEditor({
             <div className="field-row">
               <label className="field">
                 <span>上班</span>
-                <TimeSelect label="上班時間" value={start} onChange={setStart} fmt={fmt} from={0} to={24} />
+                <TimeSelect label="上班時間" value={start} onChange={setStart} fmt={fmt} step={0.25} from={0} to={24} />
               </label>
               <label className="field">
                 <span>下班</span>
-                <TimeSelect label="下班時間" value={end} onChange={setEnd} fmt={fmt} from={0.5} to={26} />
+                <TimeSelect label="下班時間" value={end} onChange={setEnd} fmt={fmt} step={0.25} from={0.25} to={30} />
               </label>
               <label className="field">
                 <span>休息</span>
@@ -187,7 +188,7 @@ export function EntryEditor({
                   onChange={(e) => setBreakHours(e.target.value === 'auto' ? null : Number(e.target.value))}
                 >
                   <option value="auto">自動（{formatHours(autoBreak(span, settings))}）</option>
-                  {[0, 0.5, 1, 1.5, 2].map((h) => (
+                  {Array.from(new Set([0, 0.25, 0.5, 0.75, 1, 1.5, 2, ...(breakHours === null ? [] : [breakHours])])).map((h) => (
                     <option key={h} value={h}>
                       {formatHours(h)} 小時
                     </option>
@@ -200,12 +201,14 @@ export function EntryEditor({
               {valid ? (
                 <>
                   班長 {formatHours(span)} 小時，扣休息後 <b>{formatHours(hours)}</b> 小時
-                  {bh && !bh.closed && (start! < bh.open - 1 || end! > bh.close + 1.5) && (
-                    <span className="muted">（營業時間 {formatTime(bh.open, fmt)}–{formatTime(bh.close, fmt)}）</span>
+                  {employee?.hireDate && date < employee.hireDate && <span className="error-text"> 尚未到職</span>}
+                  {!location && !demand.req.length && <span className="error-text"> 門市公休</span>}
+                  {!location && demand.req.length > 0 && (start! < demand.start || end! > demand.end) && (
+                    <span className="muted">（排班時段 {formatTime(demand.start, fmt)}–{formatTime(demand.end, fmt)}）</span>
                   )}
                 </>
               ) : start !== null && end !== null ? (
-                '下班時間要晚於上班時間'
+                breakInvalid ? '休息時間必須短於班別長度' : '下班時間要晚於上班時間'
               ) : (
                 '請選擇上下班時間或常用班別'
               )}

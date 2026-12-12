@@ -280,9 +280,9 @@ function SpecialDayEditor({ group, onClose, onSaved }: { group: SpecialGroup | n
               <div className="field">
                 <span>從／到</span>
                 <span className="avail-range">
-                  <TimeSelect label="從" value={from} fmt={fmt} from={5} to={26} onChange={setFrom} />
+                  <TimeSelect label="從" value={from} fmt={fmt} to={30} step={0.25} onChange={setFrom} />
                   <span>到</span>
-                  <TimeSelect label="到" value={to} fmt={fmt} from={5} to={26} onChange={setTo} />
+                  <TimeSelect label="到" value={to} fmt={fmt} to={30} step={0.25} onChange={setTo} />
                 </span>
               </div>
             )}

@@ -174,38 +174,70 @@ export interface CoverageGap {
   need: number;
 }
 
-/** 營業時間內每 30 分鐘的在店人數，以及低於最少人力（特殊日有設定時取較高者）的時段 */
+/** 有 15 分鐘的交接或特殊日邊界時，檢查兩個半小時間的缺口。 */
+export function staffingStep(entries: Entry[], special?: SpecialDay): 0.25 | 0.5 {
+  const partial = (t: number | null | undefined) => t != null && !Number.isInteger(t * 2);
+  return partial(special?.from) || partial(special?.to) ||
+    entries.some((e) => isInStore(e) && !e.training && (partial(e.start) || partial(e.end))) ? 0.25 : 0.5;
+}
+
+/** 開收店為零人時不延長排班區間，重疊需求取最高值。 */
+export function staffingDemand(s: StoreSettings, weekday: number, special?: SpecialDay, step: 0.25 | 0.5 = 0.5) {
+  const bh = s.businessHours[weekday];
+  const a = s.auto;
+  const req: number[] = [];
+  if (!bh || bh.closed || bh.close <= bh.open) return { start: 0, end: 0, req };
+  const opening = a.openCount[weekday];
+  const closing = a.closeCount[weekday];
+  const start = bh.open - (opening ? a.openPrep : 0);
+  const end = bh.close + (closing ? a.closeAfter : 0);
+  for (let t = start; t < end - EPS; t += step) {
+    let need = t < bh.open ? opening : closing;
+    if (t >= bh.open && t < bh.close) {
+      need = Math.max(s.minStaff, specialMin(special, t, bh.open, bh.close));
+      for (const peak of a.peaks) {
+        if (peak.days.includes(weekday) && t >= peak.from && t < peak.to) need = Math.max(need, peak.min);
+      }
+    }
+    if (t < start + 0.5) need = Math.max(need, opening);
+    if (t + 0.5 >= end) need = Math.max(need, closing);
+    req.push(need);
+  }
+  return { start, end, req };
+}
+
+/** 與自動排班共用人力需求。外援計入，外派與教育訓練不計。 */
 export function coverage(
   date: string,
   weekday: number,
   entries: Entry[],
   s: StoreSettings,
   special?: SpecialDay,
-): { slots: CoverageSlot[]; gaps: CoverageGap[] } {
-  const bh = s.businessHours[weekday];
-  if (!bh || bh.closed || bh.close <= bh.open) return { slots: [], gaps: [] };
-  const working = entries.filter((e) => e.date === date && isInStore(e));
-  const slots: CoverageSlot[] = [];
-  for (let t = bh.open; t < bh.close - EPS; t += 0.5) {
+): { slots: CoverageSlot[]; gaps: CoverageGap[]; end: number } {
+  const working = entries.filter((e) => e.date === date && isInStore(e) && !e.training);
+  const step = staffingStep(working, special);
+  const { start, end, req } = staffingDemand(s, weekday, special, step);
+  const slots = req.map((need, index) => {
+    const t = start + index * step;
     const people = new Set<string>();
     for (const e of working) {
       if ((e.start as number) <= t + EPS && (e.end as number) > t + EPS) people.add(personKey(e));
     }
-    slots.push({ time: t, count: people.size, need: Math.max(s.minStaff, specialMin(special, t, bh.open, bh.close)) });
-  }
+    return { time: t, count: people.size, need };
+  });
   const gaps: CoverageGap[] = [];
   for (const slot of slots) {
     if (slot.count >= slot.need) continue;
     const last = gaps[gaps.length - 1];
     // 需要的人數不同就分開列，例如平常 1 人、特殊日下午 4 人
     if (last && Math.abs(last.to - slot.time) < EPS && last.need === slot.need) {
-      last.to = slot.time + 0.5;
+      last.to = slot.time + step;
       last.minCount = Math.min(last.minCount, slot.count);
     } else {
-      gaps.push({ from: slot.time, to: slot.time + 0.5, minCount: slot.count, need: slot.need });
+      gaps.push({ from: slot.time, to: slot.time + step, minCount: slot.count, need: slot.need });
     }
   }
-  return { slots, gaps };
+  return { slots, gaps, end };
 }
 
 export type WarningLevel = 'error' | 'warn';
@@ -276,7 +308,7 @@ export function suggestDuty(
   s: StoreSettings,
 ): { early: string; late: string } {
   const empById = new Map(employees.map((e) => [e.id, e]));
-  const working = entries.filter((e) => e.date === date && isInStore(e) && e.employeeId !== null && empById.has(e.employeeId));
+  const working = entries.filter((e) => e.date === date && isInStore(e) && !e.training && e.employeeId !== null && empById.has(e.employeeId));
   if (!working.length) return { early: '', late: '' };
   const rank = (emp: Employee) => {
     const i = s.positions.indexOf(emp.position);

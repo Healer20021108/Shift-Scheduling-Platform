@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { settingsError } from '../../shared/settings';
+import { SettingNumber } from '../components/SettingNumber';
+import { DemandSummary } from '../components/DemandSummary';
 import { WEEKDAY_ZH } from '../../shared/dates';
 import type { Store, StoreSettings } from '../../shared/types';
 import { api } from '../api';
@@ -15,7 +18,7 @@ const lines = (s: string) =>
     .filter(Boolean);
 
 export function SettingsView() {
-  const { store, stores, canEdit, authRequired, run, replaceStore, reloadStores, selectStore, timeFormat, setTimeFormat, logout, employees } = useApp();
+  const { store, stores, canEdit, authRequired, run, replaceStore, reloadStores, selectStore, timeFormat, setTimeFormat, logout, allEmployees, employees, notify } = useApp();
   const [name, setName] = useState(store!.name);
   const [s, setS] = useState<StoreSettings>(store!.settings);
   const [tagsText, setTagsText] = useState(store!.settings.tags.join('\n'));
@@ -32,19 +35,38 @@ export function SettingsView() {
 
   const set = <K extends keyof StoreSettings>(k: K, v: StoreSettings[K]) => setS({ ...s, [k]: v });
   const numInput = (k: 'laborPctTarget' | 'avgWage' | 'minStaff' | 'ftMonthlyHours' | 'ftMonthlyOffDays' | 'breakThreshold' | 'breakLength') => (
-    <input inputMode="decimal" value={String(s[k])} onChange={(e) => set(k, Number(e.target.value) || 0)} disabled={!canEdit} />
+    <SettingNumber value={s[k]} onChange={(v) => set(k, v)} integer={k === 'minStaff' || k === 'ftMonthlyOffDays'} />
   );
 
+  const settings = { ...s, tags: lines(tagsText), positions: lines(posText), skills: lines(skillText) };
+  const error = settingsError(settings);
+  const dirty = name !== store!.name || JSON.stringify(settings) !== JSON.stringify(store!.settings);
+  const [saving, setSaving] = useState(false);
+
+  function copyHours(source: number, end: number) {
+    const h = s.businessHours[source];
+    set('businessHours', s.businessHours.map((x, i) =>
+      i > source && i <= end && !x.closed ? { ...x, open: h.open, close: h.close } : x,
+    ));
+  }
+
   async function save() {
-    const next: Store = { ...store!, name: name.trim() || store!.name, settings: { ...s, tags: lines(tagsText), positions: lines(posText), skills: lines(skillText) } };
+    if (error) return notify(error, 'error');
+    if (saving) return;
+    setSaving(true);
+    const next: Store = { ...store!, name: name.trim() || store!.name, settings };
     const saved = await run(() => api.updateStore(next), '設定已儲存');
+    setSaving(false);
     if (saved) replaceStore(saved);
   }
 
   async function addStore() {
-    const n = window.prompt('新門市名稱');
+    if (error) return notify(error, 'error');
+    const n = window.prompt(dirty
+      ? '新門市名稱（會複製目前填寫的設定，原門市未儲存的變更將不保留）'
+      : '新門市名稱（會複製門市設定，不複製員工或搭配）');
     if (!n?.trim()) return;
-    const created = await run(() => api.createStore(n.trim(), store!.settings), '已新增門市');
+    const created = await run(() => api.createStore(n.trim(), settings), '已新增門市');
     if (created) {
       await reloadStores();
       selectStore(created.id);
@@ -59,13 +81,15 @@ export function SettingsView() {
 
   return (
     <div className="page narrow settings">
-      <div className="toolbar">
+      <div className="toolbar settings-save">
         <h1 className="period">設定</h1>
+        {canEdit && dirty && <small className="muted">尚未儲存</small>}
         {canEdit && (
-          <button className="btn primary" onClick={save}>
+          <button className="btn primary" disabled={saving || !!error} onClick={save}>
             儲存設定
           </button>
         )}
+        {error && <span className="settings-error" role="alert">{error}</span>}
       </div>
 
       <LocalDataCard />
@@ -75,7 +99,7 @@ export function SettingsView() {
         <div className="field-row">
           <label className="field grow">
             <span>門市名稱</span>
-            <input value={name} onChange={(e) => setName(e.target.value)} disabled={!canEdit} />
+            <input maxLength={50} value={name} onChange={(e) => setName(e.target.value)} disabled={!canEdit} />
           </label>
         </div>
         {canEdit && (
@@ -92,25 +116,30 @@ export function SettingsView() {
         )}
       </section>
 
-      <fieldset className="plain" disabled={!canEdit}>
+      <fieldset className="plain" disabled={!canEdit || saving}>
       <section className="card">
         <h2>營業時間</h2>
+        <p className="hint">跨日請選 24:00 以後，例如 25:30 代表隔天 01:30。複製時間會保留公休。</p>
+        {canEdit && <div className="btn-row">
+          <button className="btn small" disabled={s.businessHours[0].closed} onClick={() => copyHours(0, 4)}>週一時間套用至週二～五</button>
+          <button className="btn small" disabled={s.businessHours[5].closed} onClick={() => copyHours(5, 6)}>週六時間套用至週日</button>
+        </div>}
         <div className="hours-grid">
           {s.businessHours.map((h, i) => (
             <div key={i} className="hours-row">
               <b>星期{WEEKDAY_ZH[i]}</b>
               <TimeSelect
-                label="開店"
+                label={`星期${WEEKDAY_ZH[i]}開店`}
                 value={h.open}
                 fmt={timeFormat}
                 onChange={(v) => set('businessHours', s.businessHours.map((x, j) => (j === i ? { ...x, open: v } : x)))}
               />
               <span>–</span>
               <TimeSelect
-                label="打烊"
+                label={`星期${WEEKDAY_ZH[i]}打烊`}
                 value={h.close}
                 fmt={timeFormat}
-                to={26}
+                to={30}
                 onChange={(v) => set('businessHours', s.businessHours.map((x, j) => (j === i ? { ...x, close: v } : x)))}
               />
               <label className="check-inline">
@@ -149,9 +178,10 @@ export function SettingsView() {
 
       <section className="card">
         <h2>工時規則</h2>
+        <p className="hint">等於門檻時不扣休息。0.25 小時是 15 分鐘，0.5 小時是 30 分鐘。</p>
         <div className="field-row">
           <label className="field">
-            <span>班長超過幾小時要休息</span>
+            <span>班別超過幾小時扣休息</span>
             {numInput('breakThreshold')}
           </label>
           <label className="field">
@@ -178,22 +208,23 @@ export function SettingsView() {
             <div key={i} className="template-row">
               <input
                 value={t.name}
+                maxLength={20}
                 aria-label="班別名稱"
                 onChange={(e) => set('templates', s.templates.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
                 disabled={!canEdit}
               />
               <TimeSelect
-                label="上班"
+                label="上班" step={0.25}
                 value={t.start}
                 fmt={timeFormat}
                 onChange={(v) => set('templates', s.templates.map((x, j) => (j === i ? { ...x, start: v } : x)))}
               />
               <span>–</span>
               <TimeSelect
-                label="下班"
+                label="下班" step={0.25}
                 value={t.end}
                 fmt={timeFormat}
-                to={26}
+                to={30}
                 onChange={(v) => set('templates', s.templates.map((x, j) => (j === i ? { ...x, end: v } : x)))}
               />
               {canEdit && (
@@ -229,7 +260,8 @@ export function SettingsView() {
       <h2 className="settings-group" id="auto-rules">
         自動排班規則
       </h2>
-      <AutoRulesEditor rules={s.auto} onChange={(auto) => set('auto', auto)} skills={lines(skillText)} employees={employees} fmt={timeFormat} />
+      <AutoRulesEditor rules={s.auto} onChange={(auto) => set('auto', auto)} skills={settings.skills} closed={s.businessHours.map((h) => h.closed)} employees={allEmployees} fmt={timeFormat} />
+      {!error && <DemandSummary settings={settings} employees={employees} fmt={timeFormat} />}
       </fieldset>
 
       <SpecialDaysCard />
@@ -262,7 +294,7 @@ export function SettingsView() {
 
       {canEdit && (
         <div className="btn-row end">
-          <button className="btn primary" onClick={save}>
+          <button className="btn primary" disabled={saving || !!error} onClick={save}>
             儲存設定
           </button>
         </div>

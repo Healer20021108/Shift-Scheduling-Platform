@@ -1,0 +1,24 @@
+.av-page .av-emp-select {
+  max-width: 100%;
+}
+.av-calendar .av-entry {
+  overflow-wrap: anywhere;
+}
+.av-calendar .av-entry strong {
+  font-size: inherit;
+}
+
+@media (max-width: 719px) {
+  /* 加上時段說明和衝突提醒後，月底的日期仍可捲動到操作欄上方。 */
+  .page.av-page.selecting {
+    padding-bottom: min(50dvh, 320px);
+  }
+  .av-page .av-action-bar {
+    max-height: 50dvh;
+    overflow-y: auto;
+  }
+  .av-page .avail-range select {
+    font-size: 16px;
+    min-height: 40px;
+  }
+}

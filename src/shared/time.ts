@@ -3,7 +3,7 @@ export type TimeFormat = 'decimal' | 'clock';
 /** 9.5 → '9.5'（decimal）或 '09:30'（clock） */
 export function formatTime(h: number | null | undefined, fmt: TimeFormat = 'decimal'): string {
   if (h === null || h === undefined || Number.isNaN(h)) return '';
-  if (fmt === 'decimal') return h.toFixed(1);
+  if (fmt === 'decimal') return formatHours(h);
   const total = Math.round(h * 60);
   const hh = Math.floor(total / 60);
   const mm = total % 60;
@@ -11,7 +11,8 @@ export function formatTime(h: number | null | undefined, fmt: TimeFormat = 'deci
 }
 
 export function formatHours(h: number): string {
-  return (Math.round(h * 10) / 10).toFixed(1);
+  // 保留 15 分鐘的精度，同時維持整點與半點原本的一位小數格式。
+  return h.toFixed(2).replace(/0$/, '');
 }
 
 /** 以 30 分鐘為單位的時間選項 */

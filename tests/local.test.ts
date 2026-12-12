@@ -5,6 +5,11 @@ import type { Employee, Entry, Store } from '../src/shared/types';
 
 // 試用版在瀏覽器裡用極簡 Router 取代 express，這裡也一樣
 vi.mock('express', () => import('../src/client/local/express-shim'));
+// 固定示範週，避免測試日期接近聖誕節或春節時，臨時加派人力改變預期。
+vi.mock('../src/shared/dates', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/shared/dates')>(),
+  todayLocal: () => '2026-12-10',
+}));
 const { createLocalBackend } = await import('../src/client/local/backend');
 
 let SQL: SqlJsStatic;
@@ -34,11 +39,13 @@ describe('試用版（瀏覽器資料庫）', () => {
     const preview = (await b.handle('POST', '/stores/1/auto-schedule', { weekStart, mode: 'keep', seed: 3 })).data as {
       shifts: unknown[];
       replacedIds: number[];
+      revision: string;
       issues: unknown[];
     };
     expect(preview.shifts.length).toBeGreaterThan(20);
+    expect(preview.revision).toBeTruthy();
     expect(preview.issues).toEqual([]);
-    const applied = await b.handle('POST', '/stores/1/auto-schedule/apply', { weekStart, shifts: preview.shifts, replacedIds: preview.replacedIds });
+    const applied = await b.handle('POST', '/stores/1/auto-schedule/apply', { weekStart, shifts: preview.shifts, replacedIds: preview.replacedIds, revision: preview.revision });
     expect(applied.status).toBe(200);
 
     const schedule = async (backend: typeof b) =>
