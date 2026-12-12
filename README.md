@@ -80,6 +80,27 @@ ADMIN_PASSWORD=你的密碼 SEED_DEMO=false npm start
 
 資料都存在 `DATA_DIR/schedule.db`（SQLite），備份這個檔案就好。
 
+### 部署到 Render（最快拿到網址，用手機測試）
+
+專案裡已經有 Render 的設定檔 `render.yaml`，在網站上點幾下就能部署。存放庫保持私人也可以。
+
+1. 到 [render.com](https://render.com) 註冊，可以直接用 GitHub 帳號登入。
+2. 在 Render 的主控台選 **New → Blueprint**。
+3. 連結 GitHub，選擇這個存放庫（第一次會請你授權 Render 讀取存放庫），分支選 `main`。
+4. Render 會讀到 `render.yaml`，請你輸入 `ADMIN_PASSWORD`：這是管理者密碼，登入後才能修改班表。
+5. 確認建立，等幾分鐘建置完成。
+6. 打開 Render 給的網址（類似 `https://shift-scheduling-xxxx.onrender.com`），手機用同一個網址就能用：
+   - iPhone（Safari）：分享 →「加入主畫面」
+   - Android（Chrome）：選單 →「加到主畫面」
+
+之後每次把程式推到 `main`，Render 會自動重新部署。
+
+免費方案要注意：
+
+- 一段時間沒人使用會休眠，下次打開要等大約一分鐘才會醒來。
+- **沒有永久磁碟**：重新部署或休眠後資料會清空，回到示範資料。測試沒問題，正式使用請改用付費方案並加上磁碟：把 `render.yaml` 裡的 `plan: free` 改成 `plan: starter`，並取消 `disk:` 那幾行的註解（資料會存在 `/data`）。
+- 機房設在新加坡（`region: singapore`），離台灣比較近。
+
 ### 用 Docker
 
 ```bash

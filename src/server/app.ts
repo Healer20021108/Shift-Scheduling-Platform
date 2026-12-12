@@ -22,6 +22,10 @@ export function createApp(opts: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '200kb' }));
+  // 給雲端主機檢查網站是否正常
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
   app.use('/api', createRoutes(repo, auth));
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: '找不到此 API' });

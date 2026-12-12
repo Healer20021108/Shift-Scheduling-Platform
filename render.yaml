@@ -1,0 +1,22 @@
+# Render 部署設定（Blueprint）
+# 在 Render 選 New → Blueprint，選這個存放庫，就會依照這個檔案建立網站。
+# 詳細步驟請看 README 的「部署到 Render」。
+services:
+  - type: web
+    name: shift-scheduling
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    envVars:
+      # 建立時 Render 會請你輸入管理者密碼
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: SEED_DEMO
+        value: "true"
+    # 免費方案沒有永久磁碟：重新部署或休眠後資料會清空，回到示範資料。
+    # 正式使用時，把上面的 plan 改成 starter，並取消下面 4 行的註解，資料就會存在磁碟上。
+    # disk:
+    #   name: data
+    #   mountPath: /data
+    #   sizeGB: 1

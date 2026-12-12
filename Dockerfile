@@ -11,6 +11,6 @@ ENV NODE_ENV=production PORT=3000 DATA_DIR=/data
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
-VOLUME /data
+RUN mkdir -p /data
 EXPOSE 3000
 CMD ["npm", "start"]

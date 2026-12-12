@@ -28,6 +28,10 @@ afterAll(() => new Promise<void>((ok) => server.close(() => ok())));
 describe('API', () => {
   let token = '';
 
+  it('健康檢查', async () => {
+    expect(await call('GET', '/health')).toEqual({ status: 200, data: { ok: true } });
+  });
+
   it('未登入可以看、不能改', async () => {
     expect((await call('GET', '/stores')).status).toBe(200);
     expect((await call('POST', '/stores/1/employees', { nameZh: '甲' })).status).toBe(401);
