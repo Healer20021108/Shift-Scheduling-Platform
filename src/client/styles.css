@@ -222,6 +222,7 @@ main {
 /* ---------- 按鈕 ---------- */
 .btn {
   display: inline-flex;
+  text-decoration: none;
   align-items: center;
   justify-content: center;
   gap: 6px;
@@ -411,6 +412,68 @@ main {
 .chip.off-leave {
   background: var(--off-leave-bg);
   color: var(--off-leave-fg);
+}
+
+/* 共用收合區，使用原生 details 保留草稿與鍵盤操作 */
+.advanced-settings {
+  min-width: 0;
+  font-size: 14px;
+}
+.advanced-settings > summary {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px 18px;
+  padding: 12px 28px 12px 0;
+  min-height: 48px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--navy);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+.advanced-settings > summary::-webkit-details-marker { display: none; }
+.advanced-settings > summary::after {
+  content: '';
+  position: absolute;
+  right: 6px;
+  top: calc(50% - 6px);
+  width: 8px;
+  height: 8px;
+  border: solid var(--navy-2);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.advanced-settings[open] > summary::after {
+  transform: rotate(225deg);
+  top: calc(50% - 1px);
+}
+.advanced-settings > summary:hover { color: var(--navy-2); }
+.advanced-settings > summary:focus-visible {
+  outline: 2px solid var(--navy-2);
+  outline-offset: 2px;
+  border-radius: 5px;
+}
+.advanced-settings > summary small {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 400;
+}
+.advanced-settings > summary small:not(.error-text) { color: #596a7e; }
+.modal .advanced-settings { border-top: 1px solid var(--border); }
+.step > .advanced-settings + * { border-top: 1px solid var(--border); }
+.step > .advanced-settings + .advanced-settings > summary,
+.step > .advanced-settings + div > .advanced-settings > summary { padding-top: 16px; }
+@media (max-width: 719px) {
+  .advanced-settings > summary {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .settings .settings-list > details { padding-inline: 12px; }
+  .settings .settings-list .card { padding: 12px 10px; }
 }
 
 /* ---------- 表單 ---------- */
@@ -1926,26 +1989,6 @@ tfoot tr.strong td {
   flex-direction: column;
   gap: 12px;
 }
-.step-head {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-}
-.step-head h2 {
-  margin: 2px 0 2px;
-}
-.step-num {
-  flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--navy);
-  color: #fff;
-  font-weight: 800;
-  font-size: 14px;
-}
 .table-wrap.flat {
   box-shadow: none;
 }
@@ -2807,7 +2850,41 @@ th .special-badge {
 .settings .day-counts label { min-width: 0; }
 .settings .template-row input { min-width: 0; flex: 0 1 130px; }
 .settings .template-row select { min-width: 0; flex: 0 1 104px; }
-.settings-group, #special-days { scroll-margin-top: 136px; }
+.settings [id] { scroll-margin-top: calc(165px + env(safe-area-inset-top)); }
+.settings-error .btn { margin-left: 10px; }
+.settings .store-basics { gap: 16px; }
+.store-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(108px, 26%);
+  gap: 14px;
+}
+.store-fields .field > span { color: var(--navy); }
+.settings-list {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.settings-list > details { padding: 0 16px; }
+.settings-list > details + details { border-top: 1px solid var(--border); }
+.settings-list > details[open] { padding-bottom: 14px; }
+.settings-list > details > summary { min-height: 56px; }
+.settings-list .card {
+  box-shadow: none;
+  background: var(--bg);
+}
+.settings-list > details > .card + .card { margin-top: 12px; }
+.store-hours { border-block: 1px solid var(--border); }
+.store-hours[open] { padding-bottom: 14px; }
+.store-hours > summary small {
+  display: flex;
+  gap: 4px 18px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+.store-hours > summary small span { white-space: nowrap; }
+.store-hours .btn-row { margin-bottom: 4px; }
+.store-hours .hint { margin-bottom: 8px; }
 .demand-summary {
   padding: 14px 16px;
   background: var(--surface);
@@ -2844,4 +2921,16 @@ th .special-badge {
   .demand-day { grid-template-columns: 20px 93px 42px 1fr; gap: 4px; font-size: 12px; }
   .demand-summary { padding: 12px; }
   .settings .template-row select, .settings .hours-row select { padding-inline: 3px; }
+}
+@media (max-width: 369px) {
+  .hours-row, .template-row { gap: 4px; }
+  .hours-row b { width: 42px; }
+  .hours-row .check-inline { gap: 3px; }
+  .hours-row input { margin: 0; }
+  .settings .template-row select { flex: 0 0 66px; }
+  .settings .template-row input { padding-inline: 4px; }
+  .settings .template-row select, .settings .hours-row select { font-size: 14px; }
+  .person-card.flat { padding-inline: 6px; }
+  .pc-days { gap: 2px; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .pc-day .t { font-size: 10.5px; }
 }

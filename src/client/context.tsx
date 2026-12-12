@@ -46,9 +46,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const allEmployees = useMemo(() => loadedEmployees.filter((e) => e.storeId === storeId), [loadedEmployees, storeId]);
   const [authRequired, setAuthRequired] = useState(false);
   const [canEdit, setCanEdit] = useState(false);
-  const [timeFormat, setTimeFormatState] = useState<TimeFormat>(() =>
-    localStorage.getItem(TIME_KEY) === 'clock' ? 'clock' : 'decimal',
-  );
+  const [timeFormat, setTimeFormat] = useState<TimeFormat>(() => {
+    const saved = localStorage.getItem(TIME_KEY);
+    if (saved === 'clock' || saved === 'decimal') return saved;
+    // 初次使用顯示 09:30。舊裝置即使沒選過時間格式，也維持原來的小數顯示。
+    return storeId ? 'decimal' : 'clock';
+  });
+  useEffect(() => {
+    localStorage.setItem(TIME_KEY, timeFormat);
+  }, [timeFormat]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -128,10 +134,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setCanEdit(!authRequired);
     },
     timeFormat,
-    setTimeFormat: (f) => {
-      localStorage.setItem(TIME_KEY, f);
-      setTimeFormatState(f);
-    },
+    setTimeFormat,
     toasts,
     notify,
     run,

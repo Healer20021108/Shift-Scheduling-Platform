@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { useApp } from './context';
 import { useHashRoute, type Route } from './hooks';
 import { Icon, Modal } from './components/ui';
@@ -24,6 +24,11 @@ export function App() {
   // 員工的可上班月曆屬於「員工」頁
   const navView = route.view === 'calendar' ? 'employees' : route.view;
   const [loginOpen, setLoginOpen] = useState(false);
+
+  // 切換頁面或門市時，從主要操作開始。指定的設定區塊稍後會自行定位。
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [route.view, store?.id]);
 
   if (!ready) return <div className="splash">載入中…</div>;
   if (loadError || !store) {
@@ -86,12 +91,12 @@ export function App() {
       )}
 
       <main key={store.id}>
-        {route.view === 'week' && <WeekView date={route.date} />}
+        {route.view === 'week' && <WeekView date={route.date} openMetrics={route.metrics} />}
         {route.view === 'month' && <MonthView month={route.month} />}
         {route.view === 'auto' && <AutoView date={route.date} />}
-        {route.view === 'employees' && <EmployeesView />}
+        {route.view === 'employees' && <EmployeesView startAdding={route.startAdding} />}
         {route.view === 'calendar' && <AvailabilityView employeeId={route.employeeId} month={route.month} />}
-        {route.view === 'settings' && <SettingsView />}
+        {route.view === 'settings' && <SettingsView section={route.section} />}
       </main>
 
       <nav className="bottomnav no-print">

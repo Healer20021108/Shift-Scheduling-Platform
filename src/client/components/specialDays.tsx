@@ -95,7 +95,7 @@ export function SpecialDaysCard() {
   }
 
   return (
-    <section className="card" id="special-days">
+    <section className="card">
       <h2>節日與特殊日</h2>
       <p className="hint">
         過年過節、活動這類可能比較忙的日子，可以先記下來並設定那天至少要幾個人。自動排班會照這個人數排，週班表、月班表和員工的可上班月曆上也會標出來。

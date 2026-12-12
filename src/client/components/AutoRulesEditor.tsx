@@ -193,7 +193,7 @@ export function AutoRulesEditor({
         <p className="hint">每班長度以半小時為單位。每週工時會扣除休息，員工個別設定優先。兩班至少間隔 11 小時，最多連續上班 6 天。</p>
       </section>
 
-      <section className="card">
+      <section className="card" id="employee-pairs">
         <h2>員工搭配</h2>
         <p className="hint">
           選好兩位員工就能直接按「儲存設定」。同一條規則有多組時，按「再加一組」可保留這組並繼續選人，最後一起儲存。

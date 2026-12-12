@@ -17,7 +17,7 @@ export function LocalNotice(): ReactElement | null {
   return (
     <div className="local-notice no-print" role="note">
       <div>
-        <b>試用版</b>：資料存在這台裝置的瀏覽器裡，不會上傳。換裝置或清除瀏覽器資料就會不見，記得到「設定」下載備份。
+        <b>試用版</b>　可直接<a href="#/auto">試排下週</a>，或到<a href="#/settings">設定</a>新增門市。資料只存在這台裝置的瀏覽器，換裝置或清除資料前請先下載備份。
         {iosBrowser && (
           <span className="local-notice-ios">
             iPhone 建議先按「分享 → 加入主畫面」，之後都從主畫面打開（在 Safari 裡輸入的資料不會帶到主畫面）。

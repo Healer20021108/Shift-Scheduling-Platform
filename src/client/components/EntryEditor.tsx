@@ -79,6 +79,15 @@ export function EntryEditor({
   }, [employee, valid, allEntries, date, type, start, end, breakHours, settings]);
 
   const otherStores = stores.filter((s) => s.id !== store!.id).map((s) => s.name);
+  const extras = [draft.tag, draft.location && `支援${draft.location}`, draft.training && '教育訓練', draft.note && '已填備註']
+    .filter(Boolean)
+    .join('、');
+  const noteField = (
+    <label className="field">
+      <span>備註</span>
+      <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如：14:00 休息、訂甜甜圈" />
+    </label>
+  );
 
   async function save() {
     if (!valid) return;
@@ -149,7 +158,7 @@ export function EntryEditor({
           <Segmented value={type} onChange={setType} options={TYPES.map((t) => ({ value: t, label: ENTRY_TYPE_LABEL[t] }))} />
         )}
 
-        {type === 'shift' && (
+        {type === 'shift' ? (
           <>
             {settings.templates.length > 0 && (
               <div className="field">
@@ -210,7 +219,7 @@ export function EntryEditor({
               ) : start !== null && end !== null ? (
                 breakInvalid ? '休息時間必須短於班別長度' : '下班時間要晚於上班時間'
               ) : (
-                '請選擇上下班時間或常用班別'
+                settings.templates.length ? '請選擇上下班時間或常用班別' : '請選擇上下班時間'
               )}
             </div>
 
@@ -225,47 +234,51 @@ export function EntryEditor({
               </ul>
             )}
 
-            <div className="field">
-              <span>班別標記</span>
-              <div className="chip-row">
-                {settings.tags.map((t) => (
-                  <button
-                    type="button"
-                    key={t}
-                    className={`chip-btn tag-${tagClass(t)}${tag === t ? ' active' : ''}`}
-                    onClick={() => setTag(tag === t ? '' : t)}
-                  >
-                    {t}
-                  </button>
-                ))}
-                <input className="chip-input" value={settings.tags.includes(tag) ? '' : tag} onChange={(e) => setTag(e.target.value)} placeholder="自訂…" aria-label="自訂班別標記" />
-              </div>
-            </div>
-
-            {!isGuest && (
-              <div className="field-row">
-                <label className="field grow">
-                  <span>到其他門市支援</span>
-                  <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="留空 = 在本店" list="store-list" />
-                  <datalist id="store-list">
-                    {otherStores.map((s) => (
-                      <option key={s} value={s} />
+            <details className="advanced-settings">
+              <summary>
+                進階設定
+                <small>{extras || (isGuest ? '班別標記、備註' : '班別標記、外店支援、教育訓練、備註')}</small>
+              </summary>
+              <div className="form">
+                <div className="field">
+                  <span>班別標記</span>
+                  <div className="chip-row">
+                    {settings.tags.map((t) => (
+                      <button
+                        type="button"
+                        key={t}
+                        className={`chip-btn tag-${tagClass(t)}${tag === t ? ' active' : ''}`}
+                        aria-pressed={tag === t}
+                        onClick={() => setTag(tag === t ? '' : t)}
+                      >
+                        {t}
+                      </button>
                     ))}
-                  </datalist>
-                </label>
-                <label className="field check">
-                  <input type="checkbox" checked={training} onChange={(e) => setTraining(e.target.checked)} />
-                  <span>教育訓練</span>
-                </label>
+                    <input className="chip-input" value={settings.tags.includes(tag) ? '' : tag} onChange={(e) => setTag(e.target.value)} placeholder="自訂…" aria-label="自訂班別標記" />
+                  </div>
+                </div>
+                {!isGuest && (
+                  <div className="field-row">
+                    <label className="field grow">
+                      <span>到其他門市支援</span>
+                      <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="留空 = 在本店" list="store-list" />
+                      <datalist id="store-list">
+                        {otherStores.map((s) => (
+                          <option key={s} value={s} />
+                        ))}
+                      </datalist>
+                    </label>
+                    <label className="field check">
+                      <input type="checkbox" checked={training} onChange={(e) => setTraining(e.target.checked)} />
+                      <span>教育訓練</span>
+                    </label>
+                  </div>
+                )}
+                {noteField}
               </div>
-            )}
+            </details>
           </>
-        )}
-
-        <label className="field">
-          <span>備註</span>
-          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如：14:00 休息、訂甜甜圈" />
-        </label>
+        ) : noteField}
         <button type="submit" hidden />
       </form>
     </Modal>

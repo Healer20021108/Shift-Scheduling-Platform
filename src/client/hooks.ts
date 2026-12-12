@@ -16,21 +16,21 @@ export function useMediaQuery(query: string): boolean {
 export const useIsPhone = () => useMediaQuery('(max-width: 719px)');
 
 export type Route =
-  | { view: 'week'; date: string | null }
+  | { view: 'week'; date: string | null; metrics: boolean }
   | { view: 'month'; month: string | null }
   | { view: 'auto'; date: string | null }
-  | { view: 'employees' }
+  | { view: 'employees'; startAdding: boolean }
   | { view: 'calendar'; employeeId: number | null; month: string | null }
-  | { view: 'settings' };
+  | { view: 'settings'; section?: 'auto-rules' | 'special-days' };
 
 function parseHash(hash: string): Route {
   const [view, arg, arg2] = hash.replace(/^#\/?/, '').split('/');
   if (view === 'month') return { view: 'month', month: arg || null };
   if (view === 'auto') return { view: 'auto', date: arg || null };
-  if (view === 'employees') return { view: 'employees' };
+  if (view === 'employees') return { view: 'employees', startAdding: arg === 'new' };
   if (view === 'calendar') return { view: 'calendar', employeeId: Number(arg) || null, month: arg2 || null };
-  if (view === 'settings') return { view: 'settings' };
-  return { view: 'week', date: arg || null };
+  if (view === 'settings') return { view: 'settings', section: arg === 'auto-rules' || arg === 'special-days' ? arg : undefined };
+  return { view: 'week', date: arg || null, metrics: arg2 === 'metrics' };
 }
 
 export function useHashRoute(): Route {

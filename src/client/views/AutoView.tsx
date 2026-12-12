@@ -49,6 +49,7 @@ export function AutoView({ date }: { date: string | null }) {
   }, [store, weekStart]);
 
   useEffect(() => {
+    setMode('keep');
     setEntries(null);
     setPreview(null);
     setEditing(null);
@@ -65,6 +66,8 @@ export function AutoView({ date }: { date: string | null }) {
 
   const activeIds = new Set(employees.map((emp) => emp.id));
   const plainCount = (entries ?? []).filter((e) => e.employeeId !== null && activeIds.has(e.employeeId) && isPlain(e)).length;
+
+  const limitedCount = new Set(overrides.filter((av) => activeIds.has(av.employeeId) && av.kind !== 'any').map((av) => av.employeeId)).size;
 
   function changeMode(next: 'keep' | 'replace') {
     setMode(next);
@@ -118,21 +121,39 @@ export function AutoView({ date }: { date: string | null }) {
 
       {employees.length === 0 ? (
         <Empty>
-          還沒有員工。<a href="#/employees">先到「員工」新增人員</a>。
+          <p>這間門市還沒有啟用中的員工。</p>
+          {canEdit ? (
+            <a className="btn primary" href="#/employees/new"><Icon name="plus" size={16} /> 新增員工</a>
+          ) : (
+            <a href="#/employees">查看員工名單</a>
+          )}
         </Empty>
       ) : !entries ? (
         <div className="loading">載入中…</div>
       ) : (
         <>
           <section className="card step">
-            <div className="step-head">
-              <span className="step-num">1</span>
+            <div className="toolbar">
               <div>
-                <h2>這週可以上班的時間</h2>
-                <p className="hint">
-                  員工在<a href="#/employees">可上班月曆</a>填的時間會帶到這裡，點格子也可以直接改；沒填的日子代表全天可以。畫休、排休、請假會自動當作不能上班。
-                </p>
+                <h2>自動排班 · {employees.length} 位員工</h2>
+                {mode === 'keep' ? (
+                  <p className="hint">只排空白格，保留已排好的班。按「套用到週班表」才會儲存。</p>
+                ) : plainCount > 0 ? (
+                  <p className="error-text" role="alert">
+                    整週重新排。套用時將取代本週的 {plainCount} 個一般班。
+                  </p>
+                ) : (
+                  <p className="hint">整週重新排。本週沒有可取代的一般班。</p>
+                )}
               </div>
+              {canEdit ? (
+                <button className="btn primary" onClick={() => generate()} disabled={busy}>
+                  <Icon name="spark" size={16} />
+                  {busy ? '處理中…' : preview ? '重新產生預覽' : '產生班表預覽'}
+                </button>
+              ) : (
+                <span className="hint">登入管理者後才能自動排班。</span>
+              )}
             </div>
             {specials.length > 0 && (
               <ul className="special-week no-print">
@@ -146,72 +167,6 @@ export function AutoView({ date }: { date: string | null }) {
                 ))}
               </ul>
             )}
-            <AvailabilityGrid
-              employees={employees}
-              dates={dates}
-              specials={specials}
-              overrides={overrides}
-              entryOf={entryOf}
-              fmt={fmt}
-              canEdit={canEdit && !busy}
-              isPhone={isPhone}
-              onEdit={setEditing}
-            />
-          </section>
-
-          <section className="card step">
-            <div className="step-head">
-              <span className="step-num">2</span>
-              <div>
-                <h2>排班規則</h2>
-                <p className="hint">
-                  <a href="#/settings" onClick={() => setTimeout(() => document.getElementById('auto-rules')?.scrollIntoView(), 50)}>
-                    到「設定」修改規則
-                  </a>
-                  ；每個人的工時、能力、能否開收店在「員工」頁設定；過年過節要加的人力在
-                  <a href="#/settings" onClick={() => setTimeout(() => document.getElementById('special-days')?.scrollIntoView(), 50)}>
-                    「節日與特殊日」
-                  </a>
-                  設定。
-                </p>
-              </div>
-            </div>
-            <RulesSummary />
-            <DemandSummary settings={settings} employees={employees} fmt={fmt} dates={dates} specials={specials} />
-          </section>
-
-          <section className="card step">
-            <div className="step-head">
-              <span className="step-num">3</span>
-              <div>
-                <h2>產生班表</h2>
-                <p className="hint">系統會依規則排出工時最平均的班表，看過沒問題再套用，之後仍可在週班表手動調整。</p>
-              </div>
-            </div>
-            <div className="mode-options">
-              <label className={`mode-option${mode === 'keep' ? ' active' : ''}`}>
-                <input type="radio" name="mode" checked={mode === 'keep'} disabled={busy} onChange={() => changeMode('keep')} />
-                <span>
-                  <b>只排空白格</b>
-                  <small>保留這週已經排好的班{plainCount ? `（${plainCount} 個）` : ''}</small>
-                </span>
-              </label>
-              <label className={`mode-option${mode === 'replace' ? ' active' : ''}`}>
-                <input type="radio" name="mode" checked={mode === 'replace'} disabled={busy} onChange={() => changeMode('replace')} />
-                <span>
-                  <b>整週重新排</b>
-                  <small>保留畫休、排休、請假、外店支援與教育訓練</small>
-                </span>
-              </label>
-            </div>
-            <div className="btn-row">
-              <button className="btn primary" onClick={() => generate()} disabled={busy || !canEdit}>
-                <Icon name="spark" size={16} />
-                {preview ? '重新產生' : '產生班表'}
-              </button>
-              {!canEdit && <span className="hint">登入管理者後才能自動排班。</span>}
-              {busy && <span className="hint">計算中…</span>}
-            </div>
           </section>
 
           {preview && preview.mode === mode && preview.weekStart === weekStart && canEdit && (
@@ -228,6 +183,59 @@ export function AutoView({ date }: { date: string | null }) {
               onDiscard={() => setPreview(null)}
             />
           )}
+
+          <section className="card step">
+            <details className="advanced-settings">
+              <summary>
+                可上班時間
+                <small>{limitedCount > 0 && `${limitedCount} 人有時段限制。`}未填視為全天可排，休假除外。</small>
+              </summary>
+              <div className="step">
+                <p className="hint">
+                  已帶入<a href="#/employees">員工的可上班月曆</a>。{canEdit && '點選格子可修改時間。'}畫休、排休和請假當天都不排班。
+                </p>
+                <AvailabilityGrid
+                  employees={employees}
+                  dates={dates}
+                  specials={specials}
+                  overrides={overrides}
+                  entryOf={entryOf}
+                  fmt={fmt}
+                  canEdit={canEdit && !busy}
+                  isPhone={isPhone}
+                  onEdit={setEditing}
+                />
+              </div>
+            </details>
+            <details className="advanced-settings">
+              <summary>進階設定<small>整週重新排、排班規則與特殊日</small></summary>
+              <div className="step">
+                <div className="mode-options">
+                  <label className={`mode-option${mode === 'keep' ? ' active' : ''}`}>
+                    <input type="radio" name="mode" checked={mode === 'keep'} disabled={busy || !canEdit} onChange={() => changeMode('keep')} />
+                    <span>
+                      <b>只排空白格</b>
+                      <small>保留這週已經排好的班{plainCount ? `（${plainCount} 個）` : ''}</small>
+                    </span>
+                  </label>
+                  <label className={`mode-option${mode === 'replace' ? ' active' : ''}`}>
+                    <input type="radio" name="mode" checked={mode === 'replace'} disabled={busy || !canEdit} onChange={() => changeMode('replace')} />
+                    <span>
+                      <b>整週重新排</b>
+                      <small>保留畫休、排休、請假、外店支援與教育訓練</small>
+                    </span>
+                  </label>
+                </div>
+                <div className="action-group">
+                  <a className="btn small" href="#/settings/auto-rules">修改排班規則</a>
+                  <a className="btn small" href="#/settings/special-days">節日與特殊日</a>
+                  <a className="btn small" href="#/employees">員工工時與能力</a>
+                </div>
+                <RulesSummary />
+              </div>
+            </details>
+            <DemandSummary settings={settings} employees={employees} fmt={fmt} dates={dates} specials={specials} collapsible />
+          </section>
         </>
       )}
 
@@ -541,6 +549,13 @@ function PreviewPanel({
     return e ? shortName(e) : '';
   };
 
+  const issues = [...errors, ...warns].map((i, k) => (
+    <li key={k} className={i.level}>
+      {i.date && <b>{`${shortDate(i.date)}（${WEEKDAY_ZH[dates.indexOf(i.date)]}）`}</b>}
+      {i.employeeId !== null && <b>{empName(i.employeeId)}</b>} {i.message}
+    </li>
+  ));
+
   const cellOf = (emp: Employee, d: string) => {
     const p = proposed.get(`${emp.id}|${d}`);
     if (p) return { kind: 'new' as const, start: p.start, end: p.end };
@@ -563,43 +578,27 @@ function PreviewPanel({
           <span>
             已排總工時 <b>{formatHours(metrics.scheduledHours)}</b>
           </span>
-          <span>
-            本店生產工時 <b>{formatHours(preview.totalHours)}</b>
-          </span>
-          <span>
-            預估人力成本 <b>${Math.round(metrics.estLaborCost).toLocaleString('zh-TW')}</b>
-            {metrics.estLaborPct !== null && `（${metrics.estLaborPct.toFixed(1)}%）`}
-          </span>
           {metrics.diffHours !== null && (
             <span className={metrics.diffHours > 0 ? 'bad' : ''}>
               {metrics.diffHours > 0 ? '超出目標' : '剩餘時數'} <b>{formatHours(Math.abs(metrics.diffHours))}</b> 小時
             </span>
           )}
-          <span className="muted">
-            取代 {preview.replacedIds.length} 個原班
-          </span>
-          {ptHours.length > 1 && (
-            <span>
-              兼職工時差距 <b>{formatHours(spread)}</b> 小時
-            </span>
-          )}
+          {preview.replacedIds.length > 0 && <span className="bad">取代 {preview.replacedIds.length} 個原班</span>}
           <span className={errors.length ? 'bad' : 'good'}>{errors.length ? `${errors.length} 項需處理` : '人力需求已排滿'}</span>
+          {warns.length > 0 && <span>{warns.length} 項提醒</span>}
         </div>
       </div>
 
-      <p className="hint">總工時含支援、外派及訓練。本店生產工時扣除外派與訓練。
-        {metrics.revenue === null && <a href={`#/week/${preview.weekStart}`}>在週班表填寫預估營業額可比較成本目標。</a>}
-      </p>
-
-      {(errors.length > 0 || warns.length > 0) && (
-        <ul className="warn-list preview-issues">
-          {[...errors, ...warns].map((i, k) => (
-            <li key={k} className={i.level}>
-              {i.date && <b>{`${shortDate(i.date)}（${WEEKDAY_ZH[dates.indexOf(i.date)]}）`}</b>}
-              {i.employeeId !== null && <b>{empName(i.employeeId)}</b>} {i.message}
-            </li>
-          ))}
-        </ul>
+      {issues.length > 0 && (
+        <div>
+          <ul className="warn-list preview-issues">{issues.slice(0, 2)}</ul>
+          {issues.length > 2 && (
+            <details className="advanced-settings">
+              <summary>其餘 {issues.length - 2} 項排班提醒</summary>
+              <ul className="warn-list preview-issues">{issues.slice(2)}</ul>
+            </details>
+          )}
+        </div>
       )}
 
       {isPhone ? (
@@ -708,6 +707,23 @@ function PreviewPanel({
           </table>
         </div>
       )}
+
+      <details className="advanced-settings">
+        <summary>
+          工時與成本明細
+          <small>
+            預估人力成本 ${Math.round(metrics.estLaborCost).toLocaleString('zh-TW')}
+            {metrics.estLaborPct !== null && `（${metrics.estLaborPct.toFixed(1)}%）`}
+          </small>
+        </summary>
+        <div className="preview-stats">
+          <span>本店生產工時 <b>{formatHours(preview.totalHours)}</b></span>
+          {ptHours.length > 1 && <span>兼職工時差距 <b>{formatHours(spread)}</b> 小時</span>}
+        </div>
+        <p className="hint">總工時含支援、外派及訓練。本店生產工時扣除外派與訓練。
+          {metrics.revenue === null && <a href={`#/week/${preview.weekStart}/metrics`}>在週班表的「人力指標」填寫預估營業額可比較成本目標。</a>}
+        </p>
+      </details>
 
       <div className="btn-row preview-actions">
         <button className="btn primary" onClick={onApply} disabled={busy || !preview.shifts.length}>

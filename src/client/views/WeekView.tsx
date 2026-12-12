@@ -47,7 +47,7 @@ const emptyNote = (storeId: number, date: string): DayNote => ({
   lateDuty: '',
 });
 
-export function WeekView({ date }: { date: string | null }) {
+export function WeekView({ date, openMetrics }: { date: string | null; openMetrics?: boolean }) {
   const { store, allEmployees, employees: activeEmployees, canEdit, timeFormat: fmt, run } = useApp();
   const settings = store!.settings;
   const isPhone = useIsPhone();
@@ -60,11 +60,7 @@ export function WeekView({ date }: { date: string | null }) {
   const [edit, setEdit] = useState<EditTarget | null>(null);
   const [noteDate, setNoteDate] = useState<string | null>(null);
   const [copyOpen, setCopyOpen] = useState(false);
-  const [showMetrics, setShowMetrics] = useState(() => {
-    const saved = localStorage.getItem('shift.showMetrics');
-    // 手機預設收合，避免佔掉整個畫面
-    return saved === null ? !window.matchMedia('(max-width: 719px)').matches : saved === '1';
-  });
+  const [showMetrics, setShowMetrics] = useState(() => openMetrics || localStorage.getItem('shift.showMetrics') === '1');
   const [phoneMode, setPhoneMode] = useState<'day' | 'person'>('day');
   const [selectedDay, setSelectedDay] = useState(focus);
   const reqId = useRef(0);
@@ -179,9 +175,18 @@ export function WeekView({ date }: { date: string | null }) {
           )}
         </div>
         <div className="action-group no-print">
+          {canEdit && activeEmployees.length > 0 && view && !view.weekEntries.some(isWorking) && (
+            <a className="btn small primary" href={`#/auto/${weekStart}`}>
+              <Icon name="spark" size={16} /> 自動排這週
+            </a>
+          )}
           <button
             className={`btn small${showMetrics ? ' active' : ''}`}
+            aria-expanded={showMetrics}
+            aria-controls={meta && view ? 'week-metrics' : undefined}
+            aria-label="人力指標"
             onClick={() => {
+              if (openMetrics) navigate(`#/week/${weekStart}`, true);
               localStorage.setItem('shift.showMetrics', showMetrics ? '0' : '1');
               setShowMetrics(!showMetrics);
             }}
@@ -190,29 +195,42 @@ export function WeekView({ date }: { date: string | null }) {
             <span className="hide-sm">人力指標</span>
           </button>
           {canEdit && (
-            <button className="btn small" onClick={() => setCopyOpen(true)}>
+            <button className="btn small" aria-label="複製上週" onClick={() => setCopyOpen(true)}>
               <Icon name="copy" size={16} />
               <span className="hide-sm">複製上週</span>
             </button>
           )}
-          <button className="btn small hide-phone" onClick={() => window.print()}>
+          <button className="btn small hide-phone" aria-label="列印" onClick={() => window.print()}>
             <Icon name="print" size={16} />
             <span className="hide-sm">列印</span>
           </button>
-          <button className="btn small" onClick={exportCsv} disabled={!view}>
+          <button className="btn small" aria-label="匯出" onClick={exportCsv} disabled={!view}>
             <Icon name="download" size={16} />
             <span className="hide-sm">匯出</span>
           </button>
         </div>
       </div>
 
-      {showMetrics && meta && view && <MetricsPanel meta={meta} metrics={view.metrics} onSaved={setMeta} />}
+      {meta && view && (
+        <div className="no-print" id="week-metrics" hidden={!showMetrics}>
+          <MetricsPanel meta={meta} metrics={view.metrics} onSaved={setMeta} />
+        </div>
+      )}
 
       {!view ? (
         <div className="loading">載入中…</div>
       ) : view.rows.length === 0 && view.guests.length === 0 ? (
         <Empty>
-          還沒有員工。<a href="#/employees">先到「員工」新增人員</a>，就可以開始排班。
+          {!canEdit ? '目前沒有在職員工。' : allEmployees.length > 0 ? (
+            <a href="#/employees">目前沒有在職員工，前往管理員工</a>
+          ) : (
+            <>
+              <p>只要填寫員工姓名，就能開始排班。</p>
+              <a className="btn primary" href="#/employees/new">
+                <Icon name="plus" size={16} /> 新增員工
+              </a>
+            </>
+          )}
         </Empty>
       ) : isPhone ? (
         <PhoneWeek

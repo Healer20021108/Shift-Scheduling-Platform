@@ -5,12 +5,13 @@ import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
 import type { Employee, SpecialDay, StoreSettings } from '../../shared/types';
 
 /** 設定頁試算一般週，排班頁才會帶入該週的特殊日。 */
-export function DemandSummary({ settings, employees, fmt, dates, specials }: {
+export function DemandSummary({ settings, employees, fmt, dates, specials, collapsible = false }: {
   settings: StoreSettings;
   employees: Employee[];
   fmt: TimeFormat;
   dates?: string[];
   specials?: SpecialDay[];
+  collapsible?: boolean;
 }) {
   const a = settings.auto;
   const days = settings.businessHours.map((_, d) => {
@@ -42,9 +43,10 @@ export function DemandSummary({ settings, employees, fmt, dates, specials }: {
   }
   const peak = Math.max(...days.map((d) => d.peak));
   if (peak > available.length) warnings.push(`最高需求為 ${peak} 人，目前可排班員工共 ${available.length} 人。`);
-  return (
-    <section className="demand-summary">
-      <h3>{dates ? '本週' : '一般週'}最低人力需求 <strong>{formatHours(total)} 人時</strong></h3>
+  const title = dates ? '本週最低人力需求' : '一般週最低人力需求';
+  const amount = `${formatHours(total)} 人時`;
+  const breakdown = (
+    <>
       <p className="hint">依各時段最低人數與時長加總，含開收店{dates ? '和本週特殊日' : '，不含特殊日'}。不扣休息，也未計入個人可上班時間。</p>
       <div className="demand-day muted"><span>週</span><span>排班時段</span><span>最多需</span><span>最低人時</span></div>
       {days.map((day, i) => (
@@ -60,7 +62,26 @@ export function DemandSummary({ settings, employees, fmt, dates, specials }: {
           </>}
         </div>
       ))}
-      {warnings.map((warning) => <p className="gap-text" key={warning}>{warning}</p>)}
+    </>
+  );
+
+  const alerts = warnings.map((warning) => <p className="gap-text" key={warning}>{warning}</p>);
+  if (collapsible) {
+    return (
+      <div>
+        <details className="advanced-settings">
+          <summary>{title}<small>{amount}</small></summary>
+          {breakdown}
+        </details>
+        {alerts}
+      </div>
+    );
+  }
+  return (
+    <section className="demand-summary">
+      <h3>{title} <strong>{amount}</strong></h3>
+      {breakdown}
+      {alerts}
     </section>
   );
 }

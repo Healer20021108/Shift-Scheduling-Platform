@@ -8,6 +8,7 @@ import {
   invalidWindow,
 } from '../src/client/components/availability';
 import { employeeInputs } from '../src/client/views/employeeInputs';
+import { EmployeesView } from '../src/client/views/EmployeesView';
 import { AvailabilityView } from '../src/client/views/AvailabilityView';
 import { ALL_DAY, defaultSettings, type DayAvailability } from '../src/shared/types';
 import { makeEmployee, makeOff, makeShift } from './helpers';
@@ -20,6 +21,33 @@ vi.mock('../src/client/context', () => ({
     timeFormat: 'clock',
   }),
 }));
+
+describe('員工快速設定', () => {
+  it('名單預設只顯示日常操作，排序、停用和刪除收進管理名單', () => {
+    const html = renderToStaticMarkup(createElement(EmployeesView));
+    expect(html).toContain('管理名單');
+    expect(html).toContain('可上班月曆');
+    expect(html).toContain('編輯');
+    expect(html).toContain('href="#/auto"');
+    expect(html).not.toContain('往上移');
+    expect(html).not.toContain('>停用<');
+    expect(html).not.toContain('>刪除<');
+  });
+
+  it('新增捷徑先顯示姓名與類型，其餘欄位放進預設收合的進階設定', () => {
+    const html = renderToStaticMarkup(createElement(EmployeesView, { startAdding: true }));
+    const form = html.split('<form ')[1].split('</form>')[0];
+    const [basic, advanced] = form.split('<details class="advanced-settings">');
+    expect(basic.match(/<input /g)).toHaveLength(1);
+    expect(basic).toContain('姓名');
+    expect(basic).toContain('兼職（PT）');
+    expect(basic).toContain('正職（FT）');
+    expect(advanced).toContain('進階設定');
+    for (const label of ['排班能力', '可以開店', '可以收店', '每週最高工時', '職級', '員工編號', '到職日', '時薪']) {
+      expect(advanced).toContain(label);
+    }
+  });
+});
 
 describe('員工排班參數', () => {
   const blank = { wage: '', minH: '', maxH: '', maxD: '' };
