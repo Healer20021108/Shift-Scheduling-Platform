@@ -1,0 +1,160 @@
+import { useState } from 'react';
+import { useApp } from './context';
+import { useHashRoute, type Route } from './hooks';
+import { Icon, Modal } from './components/ui';
+import { WeekView } from './views/WeekView';
+import { MonthView } from './views/MonthView';
+import { EmployeesView } from './views/EmployeesView';
+import { SettingsView } from './views/SettingsView';
+
+const NAV: { view: Route['view']; href: string; label: string; icon: string }[] = [
+  { view: 'week', href: '#/week', label: '週班表', icon: 'week' },
+  { view: 'month', href: '#/month', label: '月班表', icon: 'month' },
+  { view: 'employees', href: '#/employees', label: '員工', icon: 'users' },
+  { view: 'settings', href: '#/settings', label: '設定', icon: 'settings' },
+];
+
+export function App() {
+  const { ready, loadError, stores, store, selectStore, authRequired, canEdit, logout, toasts } = useApp();
+  const route = useHashRoute();
+  const [loginOpen, setLoginOpen] = useState(false);
+
+  if (!ready) return <div className="splash">載入中…</div>;
+  if (loadError || !store) {
+    return (
+      <div className="splash">
+        <p>無法載入資料：{loadError || '沒有門市資料'}</p>
+        <button className="btn" onClick={() => window.location.reload()}>
+          重新整理
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app">
+      <header className="topbar no-print">
+        <div className="brand">
+          <img src="/icon.svg" alt="" width={28} height={28} />
+          <span className="hide-sm">排班系統</span>
+        </div>
+        {stores.length > 1 ? (
+          <select className="store-select" value={store.id} onChange={(e) => selectStore(Number(e.target.value))} aria-label="選擇門市">
+            {stores.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="store-name">{store.name}</span>
+        )}
+        <nav className="topnav">
+          {NAV.map((n) => (
+            <a key={n.view} href={n.href} className={route.view === n.view ? 'active' : ''}>
+              <Icon name={n.icon} size={16} />
+              {n.label}
+            </a>
+          ))}
+        </nav>
+        <span className="spacer" />
+        {authRequired &&
+          (canEdit ? (
+            <button className="btn small ghost-light" onClick={logout} title="登出管理者">
+              <Icon name="unlock" size={16} />
+              <span className="hide-sm">管理者</span>
+            </button>
+          ) : (
+            <button className="btn small ghost-light" onClick={() => setLoginOpen(true)}>
+              <Icon name="lock" size={16} />
+              <span>登入編輯</span>
+            </button>
+          ))}
+      </header>
+
+      {authRequired && !canEdit && (
+        <div className="readonly-bar no-print">目前為檢視模式，登入管理者後才能修改班表。</div>
+      )}
+
+      <main key={store.id}>
+        {route.view === 'week' && <WeekView date={route.date} />}
+        {route.view === 'month' && <MonthView month={route.month} />}
+        {route.view === 'employees' && <EmployeesView />}
+        {route.view === 'settings' && <SettingsView />}
+      </main>
+
+      <nav className="bottomnav no-print">
+        {NAV.map((n) => (
+          <a key={n.view} href={n.href} className={route.view === n.view ? 'active' : ''}>
+            <Icon name={n.icon} size={22} />
+            <span>{n.label}</span>
+          </a>
+        ))}
+      </nav>
+
+      <div className="toasts" role="status" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.id} className={`toast ${t.kind}`}>
+            {t.text}
+          </div>
+        ))}
+      </div>
+
+      {loginOpen && <LoginDialog onClose={() => setLoginOpen(false)} />}
+    </div>
+  );
+}
+
+function LoginDialog({ onClose }: { onClose: () => void }) {
+  const { login, notify } = useApp();
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit() {
+    setBusy(true);
+    setError('');
+    try {
+      await login(password);
+      notify('已登入，可以開始編輯');
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title="管理者登入"
+      onClose={onClose}
+      footer={
+        <>
+          <span className="spacer" />
+          <button className="btn" onClick={onClose}>
+            取消
+          </button>
+          <button className="btn primary" onClick={submit} disabled={busy || !password}>
+            登入
+          </button>
+        </>
+      }
+    >
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <label className="field">
+          <span>密碼</span>
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus autoComplete="current-password" />
+        </label>
+        {error && <p className="error-text">{error}</p>}
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  );
+}

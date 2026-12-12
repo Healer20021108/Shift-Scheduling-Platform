@@ -1,0 +1,71 @@
+import type { DayNote, Employee, Entry, EntryInput, MonthMeta, ScheduleData, Store, StoreSettings, WeekMeta } from '../shared/types';
+
+const TOKEN_KEY = 'shift.token';
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export const tokenStore = {
+  get: () => localStorage.getItem(TOKEN_KEY),
+  set: (t: string | null) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY)),
+};
+
+let onUnauthorized: () => void = () => {};
+export function setUnauthorizedHandler(fn: () => void) {
+  onUnauthorized = fn;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const token = tokenStore.get();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch {
+    throw new ApiError(0, '無法連線到伺服器，請檢查網路');
+  }
+  if (res.status === 204) return undefined as T;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && method !== 'GET' && !path.startsWith('/auth/')) onUnauthorized();
+    throw new ApiError(res.status, data.error ?? `發生錯誤（${res.status}）`);
+  }
+  return data as T;
+}
+
+export const api = {
+  authStatus: () => request<{ authRequired: boolean; canEdit: boolean }>('GET', '/auth/status'),
+  login: (password: string) => request<{ token: string | null }>('POST', '/auth/login', { password }),
+
+  stores: () => request<Store[]>('GET', '/stores'),
+  createStore: (name: string, settings?: StoreSettings) => request<Store>('POST', '/stores', { name, settings }),
+  updateStore: (s: Store) => request<Store>('PUT', `/stores/${s.id}`, { name: s.name, settings: s.settings }),
+  deleteStore: (id: number) => request<void>('DELETE', `/stores/${id}`),
+
+  employees: (storeId: number) => request<Employee[]>('GET', `/stores/${storeId}/employees?all=1`),
+  createEmployee: (storeId: number, e: Partial<Employee>) => request<Employee>('POST', `/stores/${storeId}/employees`, e),
+  updateEmployee: (e: Partial<Employee> & { id: number }) => request<Employee>('PUT', `/employees/${e.id}`, e),
+  deleteEmployee: (id: number) => request<void>('DELETE', `/employees/${id}`),
+  reorderEmployees: (storeId: number, ids: number[]) => request<Employee[]>('PUT', `/stores/${storeId}/employees/order`, { ids }),
+
+  schedule: (storeId: number, from: string, to: string) =>
+    request<ScheduleData>('GET', `/stores/${storeId}/schedule?from=${from}&to=${to}`),
+  saveEntry: (storeId: number, e: EntryInput) => request<Entry>('PUT', `/stores/${storeId}/entries`, e),
+  deleteEntry: (storeId: number, id: number) => request<void>('DELETE', `/stores/${storeId}/entries/${id}`),
+  copyWeek: (storeId: number, fromWeekStart: string, toWeekStart: string, overwrite: boolean) =>
+    request<{ copied: number; skipped: number }>('POST', `/stores/${storeId}/copy-week`, { fromWeekStart, toWeekStart, overwrite }),
+  saveDayNote: (n: DayNote) => request<DayNote>('PUT', `/stores/${n.storeId}/day-notes/${n.date}`, n),
+
+  week: (storeId: number, weekStart: string) => request<WeekMeta>('GET', `/stores/${storeId}/weeks/${weekStart}`),
+  saveWeek: (m: WeekMeta) => request<WeekMeta>('PUT', `/stores/${m.storeId}/weeks/${m.weekStart}`, m),
+  month: (storeId: number, month: string) => request<MonthMeta>('GET', `/stores/${storeId}/months/${month}`),
+  saveMonth: (m: MonthMeta) => request<MonthMeta>('PUT', `/stores/${m.storeId}/months/${m.month}`, m),
+};

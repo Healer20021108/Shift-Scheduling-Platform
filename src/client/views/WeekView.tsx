@@ -1,0 +1,869 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  coverage,
+  entryHours,
+  fullName,
+  isInStore,
+  isWorking,
+  laborMetrics,
+  scheduleWarnings,
+  shortName,
+  suggestDuty,
+  summarizeDay,
+  type CoverageSlot,
+  type ScheduleWarning,
+} from '../../shared/calc';
+import {
+  WEEKDAY_ZH,
+  addDays,
+  isValidDate,
+  isWeekend,
+  shortDate,
+  startOfWeek,
+  todayLocal,
+  weekDates,
+  weekdayIndex,
+} from '../../shared/dates';
+import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
+import type { DayNote, Employee, Entry, ScheduleData, StoreSettings, WeekMeta } from '../../shared/types';
+import { api } from '../api';
+import { useApp } from '../context';
+import { navigate, useIsPhone } from '../hooks';
+import { downloadCsv } from '../export';
+import { EntryEditor, type EditTarget } from '../components/EntryEditor';
+import { DayNoteEditor, MetricsPanel } from '../components/WeekPanels';
+import { EntryChips, OFF_LABEL, ShiftCell, TimeBar, WarningDot, shiftText } from '../components/shift';
+import { Empty, Icon, Modal, Segmented } from '../components/ui';
+
+const emptyNote = (storeId: number, date: string): DayNote => ({
+  storeId,
+  date,
+  keyNote: '',
+  breakNote: '',
+  tasks: '',
+  earlyDuty: '',
+  lateDuty: '',
+});
+
+export function WeekView({ date }: { date: string | null }) {
+  const { store, allEmployees, employees: activeEmployees, canEdit, timeFormat: fmt, run } = useApp();
+  const settings = store!.settings;
+  const isPhone = useIsPhone();
+  const focus = date && isValidDate(date) ? date : todayLocal();
+  const weekStart = startOfWeek(focus);
+  const dates = useMemo(() => weekDates(weekStart), [weekStart]);
+
+  const [data, setData] = useState<ScheduleData | null>(null);
+  const [meta, setMeta] = useState<WeekMeta | null>(null);
+  const [edit, setEdit] = useState<EditTarget | null>(null);
+  const [noteDate, setNoteDate] = useState<string | null>(null);
+  const [copyOpen, setCopyOpen] = useState(false);
+  const [showMetrics, setShowMetrics] = useState(() => {
+    const saved = localStorage.getItem('shift.showMetrics');
+    // 手機預設收合，避免佔掉整個畫面
+    return saved === null ? !window.matchMedia('(max-width: 719px)').matches : saved === '1';
+  });
+  const [phoneMode, setPhoneMode] = useState<'day' | 'person'>('day');
+  const [selectedDay, setSelectedDay] = useState(focus);
+  const reqId = useRef(0);
+
+  useEffect(() => {
+    setSelectedDay(dates.includes(focus) ? focus : dates[0]);
+  }, [focus, dates]);
+
+  const load = useCallback(async () => {
+    const id = ++reqId.current;
+    const [sched, m] = await Promise.all([
+      api.schedule(store!.id, addDays(weekStart, -7), addDays(weekStart, 6)),
+      api.week(store!.id, weekStart),
+    ]);
+    if (id !== reqId.current) return;
+    setData(sched);
+    setMeta(m);
+  }, [store, weekStart]);
+
+  useEffect(() => {
+    setData(null);
+    run(load);
+  }, [load, run]);
+
+  const view = useMemo(() => {
+    if (!data) return null;
+    const inWeek = new Set(dates);
+    const weekEntries = data.entries.filter((e) => inWeek.has(e.date));
+    const byEmp = new Map<string, Entry>();
+    const byGuest = new Map<string, Entry>();
+    for (const e of weekEntries) {
+      if (e.employeeId !== null) byEmp.set(`${e.employeeId}|${e.date}`, e);
+      else byGuest.set(`${e.guestName}|${e.date}`, e);
+    }
+    const withEntries = new Set(weekEntries.map((e) => e.employeeId));
+    const rows = allEmployees.filter((e) => e.active || withEntries.has(e.id));
+    const guests = [...new Set(weekEntries.filter((e) => e.employeeId === null).map((e) => e.guestName as string))].sort();
+    const allGuestNames = [...new Set(data.entries.filter((e) => e.employeeId === null).map((e) => e.guestName as string))];
+    const notes = new Map(data.dayNotes.map((n) => [n.date, n]));
+    const summaries = dates.map((d) => summarizeDay(d, weekEntries, settings));
+    const coverages = dates.map((d) => coverage(d, weekdayIndex(d), weekEntries, settings));
+    const duties = dates.map((d) => {
+      const auto = suggestDuty(d, weekEntries, rows, settings);
+      const n = notes.get(d);
+      return {
+        early: n?.earlyDuty || auto.early,
+        late: n?.lateDuty || auto.late,
+        earlyAuto: !n?.earlyDuty && !!auto.early,
+        lateAuto: !n?.lateDuty && !!auto.late,
+        auto,
+      };
+    });
+    const warnings = scheduleWarnings(dates, data.entries, rows, settings);
+    const warnMap = new Map<string, ScheduleWarning[]>();
+    for (const w of warnings) {
+      const k = `${w.employeeId}|${w.date ?? 'week'}`;
+      warnMap.set(k, [...(warnMap.get(k) ?? []), w]);
+    }
+    const empHours = new Map(
+      rows.map((emp) => [emp.id, dates.reduce((sum, d) => sum + entryHours(byEmp.get(`${emp.id}|${d}`) ?? NO_ENTRY, settings), 0)]),
+    );
+    const metrics = laborMetrics(meta?.revenueForecast ?? null, weekEntries, allEmployees, settings);
+    return { weekEntries, byEmp, byGuest, rows, guests, allGuestNames, notes, summaries, coverages, duties, warnings, warnMap, empHours, metrics };
+  }, [data, dates, allEmployees, settings, meta]);
+
+  const openCell = (d: string, employee: Employee | null, entry: Entry | undefined) => {
+    if (!canEdit) return;
+    setEdit({ date: d, employee, entry: entry ?? null });
+  };
+
+  const exportCsv = () => {
+    if (!view) return;
+    const header = ['員工編號', '姓名', '職級', ...dates.map((d) => `${shortDate(d)}(${WEEKDAY_ZH[weekdayIndex(d)]})`), '工時'];
+    const rows = view.rows.map((emp) => [
+      emp.code,
+      fullName(emp),
+      emp.position,
+      ...dates.map((d) => cellCsv(view.byEmp.get(`${emp.id}|${d}`), settings, fmt)),
+      formatHours(view.empHours.get(emp.id) ?? 0),
+    ]);
+    for (const g of view.guests) {
+      rows.push(['', g, '支援', ...dates.map((d) => cellCsv(view.byGuest.get(`${g}|${d}`), settings, fmt)), '']);
+    }
+    rows.push(['', '每日工時', '', ...view.summaries.map((s) => formatHours(s.laborHours)), formatHours(view.metrics.scheduledHours)]);
+    rows.push(['', '早班值班', '', ...view.duties.map((d) => d.early), '']);
+    rows.push(['', '晚班值班', '', ...view.duties.map((d) => d.late), '']);
+    downloadCsv(`${store!.name}_週班表_${weekStart}.csv`, [header, ...rows]);
+  };
+
+  const weekLabel = `${weekStart.replaceAll('-', '/')} – ${shortDate(dates[6])}`;
+  const isThisWeek = startOfWeek(todayLocal()) === weekStart;
+
+  return (
+    <div className="page">
+      <div className="toolbar">
+        <div className="nav-group">
+          <button className="icon-btn" onClick={() => navigate(`#/week/${addDays(weekStart, -7)}`)} aria-label="上一週">
+            <Icon name="left" />
+          </button>
+          <h1 className="period">
+            {weekLabel}
+            <span className="print-only"> · {store!.name} 週班表</span>
+          </h1>
+          <button className="icon-btn" onClick={() => navigate(`#/week/${addDays(weekStart, 7)}`)} aria-label="下一週">
+            <Icon name="right" />
+          </button>
+          {!isThisWeek && (
+            <button className="btn small" onClick={() => navigate('#/week')}>
+              本週
+            </button>
+          )}
+        </div>
+        <div className="action-group no-print">
+          <button
+            className={`btn small${showMetrics ? ' active' : ''}`}
+            onClick={() => {
+              localStorage.setItem('shift.showMetrics', showMetrics ? '0' : '1');
+              setShowMetrics(!showMetrics);
+            }}
+          >
+            <Icon name="chart" size={16} />
+            <span className="hide-sm">人力指標</span>
+          </button>
+          {canEdit && (
+            <button className="btn small" onClick={() => setCopyOpen(true)}>
+              <Icon name="copy" size={16} />
+              <span className="hide-sm">複製上週</span>
+            </button>
+          )}
+          <button className="btn small hide-phone" onClick={() => window.print()}>
+            <Icon name="print" size={16} />
+            <span className="hide-sm">列印</span>
+          </button>
+          <button className="btn small" onClick={exportCsv} disabled={!view}>
+            <Icon name="download" size={16} />
+            <span className="hide-sm">匯出</span>
+          </button>
+        </div>
+      </div>
+
+      {showMetrics && meta && view && <MetricsPanel meta={meta} metrics={view.metrics} onSaved={setMeta} />}
+
+      {!view ? (
+        <div className="loading">載入中…</div>
+      ) : view.rows.length === 0 && view.guests.length === 0 ? (
+        <Empty>
+          還沒有員工。<a href="#/employees">先到「員工」新增人員</a>，就可以開始排班。
+        </Empty>
+      ) : isPhone ? (
+        <PhoneWeek
+          view={view}
+          dates={dates}
+          settings={settings}
+          fmt={fmt}
+          canEdit={canEdit}
+          selectedDay={selectedDay}
+          setSelectedDay={setSelectedDay}
+          mode={phoneMode}
+          setMode={setPhoneMode}
+          openCell={openCell}
+          openNote={setNoteDate}
+        />
+      ) : (
+        <WeekTable view={view} dates={dates} settings={settings} fmt={fmt} canEdit={canEdit} openCell={openCell} openNote={setNoteDate} />
+      )}
+
+      {view && view.warnings.length > 0 && <WarningSummary warnings={view.warnings} employees={view.rows} />}
+      {meta?.remarks && <p className="print-only remarks">備註：{meta.remarks}</p>}
+
+      {edit && view && (
+        <EntryEditor
+          target={edit}
+          allEntries={data!.entries}
+          guestNames={view.allGuestNames}
+          onClose={() => setEdit(null)}
+          onSaved={() => {
+            setEdit(null);
+            run(load);
+          }}
+        />
+      )}
+      {noteDate && view && (
+        <DayNoteEditor
+          note={view.notes.get(noteDate) ?? emptyNote(store!.id, noteDate)}
+          suggestion={view.duties[dates.indexOf(noteDate)].auto}
+          onClose={() => setNoteDate(null)}
+          onSaved={() => {
+            setNoteDate(null);
+            run(load);
+          }}
+        />
+      )}
+      {copyOpen && (
+        <CopyWeekDialog
+          weekStart={weekStart}
+          hasEntries={!!view?.weekEntries.length}
+          onClose={() => setCopyOpen(false)}
+          onDone={() => {
+            setCopyOpen(false);
+            run(load);
+          }}
+        />
+      )}
+      {activeEmployees.length > 0 && <Legend />}
+    </div>
+  );
+}
+
+const NO_ENTRY: Entry = {
+  id: 0,
+  storeId: 0,
+  date: '',
+  employeeId: null,
+  guestName: null,
+  type: 'off_assigned',
+  start: null,
+  end: null,
+  breakHours: null,
+  tag: '',
+  location: '',
+  training: false,
+  note: '',
+};
+
+function cellCsv(e: Entry | undefined, s: StoreSettings, fmt: TimeFormat): string {
+  if (!e) return '';
+  if (!isWorking(e)) return OFF_LABEL[e.type]?.short ?? '';
+  const extra = [e.tag, e.location && `支援${e.location}`, e.training && '訓練'].filter(Boolean).join(' ');
+  return `${shiftText(e, fmt, '~')} (${formatHours(entryHours(e, s))})${extra ? ' ' + extra : ''}`;
+}
+
+interface WeekViewData {
+  weekEntries: Entry[];
+  byEmp: Map<string, Entry>;
+  byGuest: Map<string, Entry>;
+  rows: Employee[];
+  guests: string[];
+  notes: Map<string, DayNote>;
+  summaries: ReturnType<typeof summarizeDay>[];
+  coverages: ReturnType<typeof coverage>[];
+  duties: { early: string; late: string; earlyAuto: boolean; lateAuto: boolean }[];
+  warnMap: Map<string, ScheduleWarning[]>;
+  empHours: Map<number, number>;
+  metrics: ReturnType<typeof laborMetrics>;
+}
+
+interface SubProps {
+  view: WeekViewData;
+  dates: string[];
+  settings: StoreSettings;
+  fmt: TimeFormat;
+  canEdit: boolean;
+  openCell: (date: string, emp: Employee | null, entry: Entry | undefined) => void;
+  openNote: (date: string) => void;
+}
+
+function CoverageMini({ slots, min, fmt, gaps }: { slots: CoverageSlot[]; min: number; fmt: TimeFormat; gaps: { from: number; to: number; minCount: number }[] }) {
+  if (!slots.length) return <span className="muted">公休</span>;
+  const max = Math.max(min, ...slots.map((s) => s.count), 1);
+  const title = gaps.length
+    ? `人力不足：${gaps.map((g) => `${formatTime(g.from, fmt)}–${formatTime(g.to, fmt)}（${g.minCount} 人）`).join('、')}`
+    : '每個時段人力都足夠';
+  return (
+    <div className="coverage-mini" title={title} aria-label={title}>
+      {slots.map((s) => (
+        <span key={s.time} className={s.count < min ? 'low' : ''} style={{ height: `${Math.max(8, (s.count / max) * 100)}%` }} />
+      ))}
+    </div>
+  );
+}
+
+function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote }: SubProps) {
+  const today = todayLocal();
+  const noteRow = (label: string, get: (n: DayNote | undefined) => string) => (
+    <tr className="note-row">
+      <th className="sticky-col">{label}</th>
+      {dates.map((d) => (
+        <td key={d}>
+          <button className="cell-btn note-btn" disabled={!canEdit} onClick={() => openNote(d)}>
+            {get(view.notes.get(d)) || (canEdit ? <span className="add-hint">＋</span> : '')}
+          </button>
+        </td>
+      ))}
+      <td />
+    </tr>
+  );
+
+  return (
+    <div className="table-wrap">
+      <table className="week-table">
+        <thead>
+          <tr>
+            <th className="sticky-col corner">員工</th>
+            {dates.map((d) => (
+              <th key={d} className={`${isWeekend(d) ? 'weekend' : ''}${d === today ? ' today' : ''}`}>
+                <div className="th-day">{WEEKDAY_ZH[weekdayIndex(d)]}</div>
+                <div className="th-date">{shortDate(d)}</div>
+              </th>
+            ))}
+            <th className="total-col">工時</th>
+          </tr>
+        </thead>
+        <tbody>
+          {view.rows.map((emp) => {
+            const weekWarn = view.warnMap.get(`${emp.id}|week`) ?? [];
+            return (
+              <tr key={emp.id} className={emp.active ? '' : 'inactive'}>
+                <th className="sticky-col emp-cell">
+                  <div className="emp-name">
+                    {emp.nameZh}
+                    {emp.nameEn && <span> {emp.nameEn}</span>}
+                  </div>
+                  <div className="emp-sub">
+                    {emp.position}
+                    {emp.employmentType === 'FT' && <span className="badge">正職</span>}
+                    {!emp.active && <span className="badge muted">已停用</span>}
+                  </div>
+                </th>
+                {dates.map((d) => {
+                  const entry = view.byEmp.get(`${emp.id}|${d}`);
+                  return (
+                    <td key={d} className={entry ? `has-${entry.type}` : ''}>
+                      <button
+                        className="cell-btn"
+                        disabled={!canEdit}
+                        onClick={() => openCell(d, emp, entry)}
+                        aria-label={`${shortName(emp)} ${shortDate(d)} ${entry ? shiftText(entry, fmt) : '未排班'}`}
+                      >
+                        <ShiftCell entry={entry} settings={settings} fmt={fmt} warnings={view.warnMap.get(`${emp.id}|${d}`) ?? []} />
+                      </button>
+                    </td>
+                  );
+                })}
+                <td className="total-col">
+                  {formatHours(view.empHours.get(emp.id) ?? 0)}
+                  <WarningDot warnings={weekWarn} />
+                </td>
+              </tr>
+            );
+          })}
+          {(view.guests.length > 0 || canEdit) && (
+            <tr className="section-row">
+              <th className="sticky-col">
+                支援人員
+                {canEdit && (
+                  <button className="link-btn no-print" onClick={() => openCell(dates[0], null, undefined)}>
+                    ＋新增
+                  </button>
+                )}
+              </th>
+              <td colSpan={8} />
+            </tr>
+          )}
+          {view.guests.map((g) => {
+            let total = 0;
+            return (
+              <tr key={g} className="guest-row">
+                <th className="sticky-col emp-cell">
+                  <div className="emp-name">{g}</div>
+                  <div className="emp-sub">外店支援</div>
+                </th>
+                {dates.map((d) => {
+                  const entry = view.byGuest.get(`${g}|${d}`);
+                  total += entry ? entryHours(entry, settings) : 0;
+                  return (
+                    <td key={d}>
+                      <button className="cell-btn" disabled={!canEdit} onClick={() => openCell(d, null, entry ?? guestStub(g, d))}>
+                        <ShiftCell entry={entry} settings={settings} fmt={fmt} warnings={[]} />
+                      </button>
+                    </td>
+                  );
+                })}
+                <td className="total-col">{formatHours(total)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th className="sticky-col">在店人數</th>
+            {view.summaries.map((s) => (
+              <td key={s.date}>{s.headcount}</td>
+            ))}
+            <td className="total-col" />
+          </tr>
+          <tr className="strong">
+            <th className="sticky-col">每日工時</th>
+            {view.summaries.map((s) => (
+              <td key={s.date}>
+                {formatHours(s.laborHours)}
+                {(s.trainingHours > 0 || s.supportOutHours > 0) && (
+                  <div className="sub-figures">
+                    {s.trainingHours > 0 && <span>訓練 {formatHours(s.trainingHours)}</span>}
+                    {s.supportOutHours > 0 && <span>外派 {formatHours(s.supportOutHours)}</span>}
+                  </div>
+                )}
+              </td>
+            ))}
+            <td className="total-col">{formatHours(view.metrics.scheduledHours)}</td>
+          </tr>
+          <tr className="no-print">
+            <th className="sticky-col">人力分布</th>
+            {view.coverages.map((c, i) => (
+              <td key={dates[i]}>
+                <CoverageMini slots={c.slots} gaps={c.gaps} min={settings.minStaff} fmt={fmt} />
+              </td>
+            ))}
+            <td className="total-col" />
+          </tr>
+          <tr>
+            <th className="sticky-col">早班值班</th>
+            {view.duties.map((d, i) => (
+              <td key={dates[i]}>
+                <button className={`cell-btn note-btn${d.earlyAuto ? ' auto' : ''}`} disabled={!canEdit} onClick={() => openNote(dates[i])}>
+                  {d.early}
+                </button>
+              </td>
+            ))}
+            <td className="total-col" />
+          </tr>
+          <tr>
+            <th className="sticky-col">晚班值班</th>
+            {view.duties.map((d, i) => (
+              <td key={dates[i]}>
+                <button className={`cell-btn note-btn${d.lateAuto ? ' auto' : ''}`} disabled={!canEdit} onClick={() => openNote(dates[i])}>
+                  {d.late}
+                </button>
+              </td>
+            ))}
+            <td className="total-col" />
+          </tr>
+          {noteRow('重點事項', (n) => n?.keyNote ?? '')}
+          {noteRow('休息說明', (n) => n?.breakNote ?? '')}
+          {noteRow('工作分配', (n) => n?.tasks ?? '')}
+        </tfoot>
+      </table>
+    </div>
+  );
+}
+
+function guestStub(guestName: string, date: string): Entry {
+  return { ...NO_ENTRY, id: 0, date, guestName, type: 'shift' };
+}
+
+function PhoneWeek({
+  view,
+  dates,
+  settings,
+  fmt,
+  canEdit,
+  openCell,
+  openNote,
+  selectedDay,
+  setSelectedDay,
+  mode,
+  setMode,
+}: SubProps & {
+  selectedDay: string;
+  setSelectedDay: (d: string) => void;
+  mode: 'day' | 'person';
+  setMode: (m: 'day' | 'person') => void;
+}) {
+  const today = todayLocal();
+  const i = Math.max(0, dates.indexOf(selectedDay));
+  const day = dates[i];
+  const summary = view.summaries[i];
+  const duty = view.duties[i];
+  const cov = view.coverages[i];
+  const note = view.notes.get(day);
+  const bh = settings.businessHours[weekdayIndex(day)];
+  const axisFrom = Math.min(7, Math.floor(bh?.open ?? 7) - 1);
+
+  const dayEntries = view.weekEntries.filter((e) => e.date === day);
+  const working = dayEntries
+    .filter((e) => isWorking(e))
+    .sort((a, b) => (a.start as number) - (b.start as number) || (a.end as number) - (b.end as number));
+  const empById = new Map(view.rows.map((e) => [e.id, e]));
+  const off = dayEntries.filter((e) => !isWorking(e) && e.employeeId !== null);
+  const scheduled = new Set(dayEntries.map((e) => e.employeeId));
+  const unscheduled = view.rows.filter((e) => e.active && !scheduled.has(e.id));
+
+  return (
+    <div className="phone-week">
+      <Segmented
+        value={mode}
+        onChange={setMode}
+        options={[
+          { value: 'day', label: '依日期' },
+          { value: 'person', label: '依人員' },
+        ]}
+      />
+
+      {mode === 'day' ? (
+        <>
+          <div className="day-strip" role="tablist">
+            {dates.map((d, di) => (
+              <button
+                key={d}
+                role="tab"
+                aria-selected={d === day}
+                className={`${d === day ? 'active' : ''}${isWeekend(d) ? ' weekend' : ''}${d === today ? ' today' : ''}`}
+                onClick={() => setSelectedDay(d)}
+              >
+                <span className="wd">{WEEKDAY_ZH[di]}</span>
+                <span className="dn">{Number(d.slice(8))}</span>
+                <span className="hc">{view.summaries[di].headcount}人</span>
+              </button>
+            ))}
+          </div>
+
+          <section className="card day-card">
+            <div className="day-stats">
+              <div>
+                <b>{summary.headcount}</b>
+                <span>在店人數</span>
+              </div>
+              <div>
+                <b>{formatHours(summary.laborHours)}</b>
+                <span>工時</span>
+              </div>
+              <div>
+                <b>{duty.early || '—'}</b>
+                <span>早班值班</span>
+              </div>
+              <div>
+                <b>{duty.late || '—'}</b>
+                <span>晚班值班</span>
+              </div>
+            </div>
+            {cov.slots.length > 0 && (
+              <div className="coverage-big">
+                <CoverageMini slots={cov.slots} gaps={cov.gaps} min={settings.minStaff} fmt={fmt} />
+                <div className="coverage-axis">
+                  <span>{formatTime(bh.open, fmt)}</span>
+                  <span>{formatTime(bh.close, fmt)}</span>
+                </div>
+                {cov.gaps.length > 0 && (
+                  <p className="gap-text">
+                    人力不足：{cov.gaps.map((g) => `${formatTime(g.from, fmt)}–${formatTime(g.to, fmt)}`).join('、')}
+                  </p>
+                )}
+              </div>
+            )}
+            {(note?.keyNote || note?.breakNote || note?.tasks) && (
+              <dl className="day-notes">
+                {note?.keyNote && (
+                  <>
+                    <dt>重點事項</dt>
+                    <dd>{note.keyNote}</dd>
+                  </>
+                )}
+                {note?.breakNote && (
+                  <>
+                    <dt>休息說明</dt>
+                    <dd>{note.breakNote}</dd>
+                  </>
+                )}
+                {note?.tasks && (
+                  <>
+                    <dt>工作分配</dt>
+                    <dd>{note.tasks}</dd>
+                  </>
+                )}
+              </dl>
+            )}
+            {canEdit && (
+              <button className="link-btn" onClick={() => openNote(day)}>
+                編輯每日事項
+              </button>
+            )}
+          </section>
+
+          <ul className="shift-list">
+            {working.length === 0 && <li className="muted center">這天還沒有人上班</li>}
+            {working.map((e) => {
+              const emp = e.employeeId !== null ? empById.get(e.employeeId) : undefined;
+              const warns = e.employeeId !== null ? (view.warnMap.get(`${e.employeeId}|${day}`) ?? []) : [];
+              return (
+                <li key={e.id}>
+                  <button className="shift-item" disabled={!canEdit} onClick={() => openCell(day, emp ?? null, e)}>
+                    <div className="si-head">
+                      <span className="si-name">
+                        {emp ? shortName(emp) : e.guestName}
+                        {emp?.nameEn && emp.nameZh && <small> {emp.nameZh}</small>}
+                        {!emp && <span className="chip chip-support">支援</span>}
+                      </span>
+                      <span className="si-time">
+                        {shiftText(e, fmt)}
+                        <small>{formatHours(entryHours(e, settings))}h</small>
+                      </span>
+                      <WarningDot warnings={warns} />
+                    </div>
+                    <TimeBar start={e.start as number} end={e.end as number} from={axisFrom} />
+                    {(e.tag || e.location || e.training || e.note || !isInStore(e)) && (
+                      <div className="si-meta">
+                        <EntryChips entry={e} />
+                        {e.note && <span className="muted">{e.note}</span>}
+                      </div>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+
+          {off.length > 0 && (
+            <div className="off-groups">
+              {(['off_request', 'off_assigned', 'leave'] as const).map((t) => {
+                const list = off.filter((e) => e.type === t);
+                if (!list.length) return null;
+                return (
+                  <div key={t} className="off-group">
+                    <span className={`chip ${OFF_LABEL[t].cls}`}>{OFF_LABEL[t].short}</span>
+                    {list.map((e) => {
+                      const emp = empById.get(e.employeeId as number);
+                      return (
+                        <button key={e.id} className="name-btn" disabled={!canEdit} onClick={() => openCell(day, emp ?? null, e)}>
+                          {emp ? shortName(emp) : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {canEdit && (
+            <div className="unscheduled">
+              {unscheduled.length > 0 && <h3>尚未排班</h3>}
+              <div className="chip-row">
+                {unscheduled.map((emp) => (
+                  <button key={emp.id} className="chip-btn" onClick={() => openCell(day, emp, undefined)}>
+                    ＋ {shortName(emp)}
+                  </button>
+                ))}
+                <button className="chip-btn" onClick={() => openCell(day, null, undefined)}>
+                  ＋ 支援人員
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        <ul className="person-list">
+          {view.rows.map((emp) => (
+            <li key={emp.id} className="card person-card">
+              <div className="pc-head">
+                <span className="si-name">
+                  {shortName(emp)}
+                  {emp.nameEn && emp.nameZh && <small> {emp.nameZh}</small>}
+                </span>
+                <span className="muted">{emp.position}</span>
+                <span className="pc-hours">
+                  {formatHours(view.empHours.get(emp.id) ?? 0)}h
+                  <WarningDot warnings={view.warnMap.get(`${emp.id}|week`) ?? []} />
+                </span>
+              </div>
+              <div className="pc-days">
+                {dates.map((d, di) => {
+                  const entry = view.byEmp.get(`${emp.id}|${d}`);
+                  const warns = view.warnMap.get(`${emp.id}|${d}`) ?? [];
+                  return (
+                    <button
+                      key={d}
+                      className={`pc-day${entry ? ` has-${entry.type}` : ''}${isWeekend(d) ? ' weekend' : ''}`}
+                      disabled={!canEdit}
+                      onClick={() => openCell(d, emp, entry)}
+                    >
+                      <span className="wd">{WEEKDAY_ZH[di]}</span>
+                      {entry && isWorking(entry) ? (
+                        <>
+                          <span className="t">{formatTime(entry.start, fmt)}</span>
+                          <span className="t">{formatTime(entry.end, fmt)}</span>
+                        </>
+                      ) : (
+                        <span className="t off">{entry ? OFF_LABEL[entry.type]?.short : ''}</span>
+                      )}
+                      {warns.length > 0 && <span className={`pc-warn ${warns.some((w) => w.level === 'error') ? 'error' : 'warn'}`} />}
+                    </button>
+                  );
+                })}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function WarningSummary({ warnings, employees }: { warnings: ScheduleWarning[]; employees: Employee[] }) {
+  const [open, setOpen] = useState(false);
+  const empById = new Map(employees.map((e) => [e.id, e]));
+  const errors = warnings.filter((w) => w.level === 'error').length;
+  return (
+    <section className={`card warn-summary no-print ${errors ? 'has-error' : ''}`}>
+      <button className="warn-toggle" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <Icon name="alert" size={16} />
+        排班提醒 {warnings.length} 項{errors ? `（其中 ${errors} 項需要處理）` : ''}
+        <Icon name={open ? 'up' : 'down'} size={16} />
+      </button>
+      {open && (
+        <ul className="warn-list">
+          {warnings.map((w, i) => {
+            const emp = empById.get(w.employeeId);
+            return (
+              <li key={i} className={w.level}>
+                <b>{emp ? shortName(emp) : ''}</b> {w.date ? `${shortDate(w.date)}（${WEEKDAY_ZH[weekdayIndex(w.date)]}）` : '本週'}：{w.message}
+              </li>
+            );
+          })}
+          <li className="muted">提醒依勞基法常見規定計算，實際請以公司規定與主管機關解釋為準。</li>
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function CopyWeekDialog({
+  weekStart,
+  hasEntries,
+  onClose,
+  onDone,
+}: {
+  weekStart: string;
+  hasEntries: boolean;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const { store, run, notify } = useApp();
+  const [busy, setBusy] = useState(false);
+  const from = addDays(weekStart, -7);
+  async function copy(overwrite: boolean) {
+    setBusy(true);
+    const r = await run(() => api.copyWeek(store!.id, from, weekStart, overwrite));
+    setBusy(false);
+    if (r) {
+      onDone();
+      notify(`已複製 ${r.copied} 筆${r.skipped ? `，略過 ${r.skipped} 筆已排好的格子` : ''}`);
+    }
+  }
+
+  return (
+    <Modal
+      title="複製上週班表"
+      onClose={onClose}
+      footer={
+        <>
+          <span className="spacer" />
+          <button className="btn" onClick={onClose} disabled={busy}>
+            取消
+          </button>
+          {hasEntries && (
+            <button className="btn danger" onClick={() => copy(true)} disabled={busy}>
+              清空本週後複製
+            </button>
+          )}
+          <button className="btn primary" onClick={() => copy(false)} disabled={busy}>
+            {hasEntries ? '只填入空白格' : '複製'}
+          </button>
+        </>
+      }
+    >
+      <p>
+        把 {shortDate(from)}–{shortDate(addDays(from, 6))} 的班表複製到 {shortDate(weekStart)}–{shortDate(addDays(weekStart, 6))}。
+      </p>
+      {hasEntries && <p className="hint">本週已經有排班。「只填入空白格」不會改動已排好的格子。</p>}
+    </Modal>
+  );
+}
+
+function Legend() {
+  return (
+    <div className="legend no-print">
+      <span>
+        <i className="lg off-request" />
+        夥伴畫休
+      </span>
+      <span>
+        <i className="lg off-assigned" />
+        門市排休
+      </span>
+      <span>
+        <i className="lg off-leave" />
+        請假
+      </span>
+      <span>
+        <i className="lg support" />
+        外店支援
+      </span>
+      <span>
+        <i className="lg training" />
+        教育訓練
+      </span>
+      <span>
+        <span className="warn-dot warn static">!</span>提醒
+      </span>
+      <span>
+        <span className="warn-dot error static">!</span>需處理
+      </span>
+    </div>
+  );
+}
