@@ -138,9 +138,17 @@ export function EmployeesView() {
 
 function EmployeeRules({ emp, rules, fmt }: { emp: Employee; rules: AutoRules; fmt: TimeFormat }) {
   const lim = employeeLimits(emp, rules);
-  const limited = (emp.availability ?? [])
-    .map((a, d) => (a.kind === 'any' ? null : `${WEEKDAY_ZH[d]} ${availabilityText(a, fmt)}`))
-    .filter(Boolean);
+  // 時段相同的日子放在一起，不能上班的日子放最後，例如「一二四五 13.5 後；三六日 不可」
+  const groups = new Map<string, string[]>();
+  (emp.availability ?? []).forEach((a, d) => {
+    if (a.kind === 'any') return;
+    const text = availabilityText(a, fmt);
+    groups.set(text, [...(groups.get(text) ?? []), WEEKDAY_ZH[d]]);
+  });
+  const offText = availabilityText({ kind: 'none', from: null, to: null }, fmt);
+  const limited = [...groups]
+    .sort(([a], [b]) => Number(a === offText) - Number(b === offText))
+    .map(([text, days]) => `${days.join('')} ${text}`);
   return (
     <div className="emp-rules">
       <span className="chip">
@@ -154,7 +162,7 @@ function EmployeeRules({ emp, rules, fmt }: { emp: Employee; rules: AutoRules; f
       ))}
       {!emp.canOpen && <span className="chip chip-no">不開店</span>}
       {!emp.canClose && <span className="chip chip-no">不收店</span>}
-      {limited.length > 0 && <span className="chip">可上班：{limited.join('、')}</span>}
+      {limited.length > 0 && <span className="chip chip-wrap">可上班：{limited.join('；')}</span>}
     </div>
   );
 }

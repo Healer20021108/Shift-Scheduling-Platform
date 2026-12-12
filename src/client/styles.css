@@ -1396,6 +1396,11 @@ tfoot tr.strong td {
 .template-row select {
   width: 104px;
 }
+/* 很窄的手機上讓開店／打烊時間縮一點，整列才不會超出畫面 */
+.hours-row select {
+  flex: 0 1 104px;
+  min-width: 0;
+}
 .template-list {
   display: flex;
   flex-direction: column;
@@ -2178,6 +2183,10 @@ td.pv-kept,
   flex-wrap: wrap;
   gap: 4px;
   margin-top: 6px;
+}
+.chip-wrap {
+  white-space: normal;
+  max-width: 100%;
 }
 .chip-skill {
   background: #e7eef8;
