@@ -3,19 +3,19 @@ import { effectiveAvailability, employeeLimits, isPlain } from '../../shared/aut
 import { entryHours, isWorking, shortName } from '../../shared/calc';
 import { WEEKDAY_ZH, addDays, isValidDate, isWeekend, shortDate, startOfWeek, todayLocal, weekDates } from '../../shared/dates';
 import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
-import type { Availability, DayAvailability, Employee, Entry } from '../../shared/types';
+import type { Availability, DayAvailability, Employee, Entry, SpecialDay } from '../../shared/types';
 import { api, type AutoPreview } from '../api';
 import { useApp } from '../context';
 import { navigate, useIsPhone } from '../hooks';
 import { AvailabilityInput, availabilityText } from '../components/availability';
 import { OFF_LABEL } from '../components/shift';
+import { SpecialBadge, dateRangeLabel, specialNeedText } from '../components/specialDays';
 import { Empty, Icon, Modal } from '../components/ui';
 
 interface AvTarget {
   employee: Employee;
   date: string;
   current: DayAvailability;
-  override: boolean;
 }
 
 export function AutoView({ date }: { date: string | null }) {
@@ -28,6 +28,7 @@ export function AutoView({ date }: { date: string | null }) {
 
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [overrides, setOverrides] = useState<Availability[]>([]);
+  const [specials, setSpecials] = useState<SpecialDay[]>([]);
   const [editing, setEditing] = useState<AvTarget | null>(null);
   const [mode, setMode] = useState<'keep' | 'replace'>('keep');
   const [preview, setPreview] = useState<AutoPreview | null>(null);
@@ -42,6 +43,7 @@ export function AutoView({ date }: { date: string | null }) {
     ]);
     if (id !== reqId.current) return;
     setEntries(sched.entries);
+    setSpecials(sched.specialDays);
     setOverrides(av);
   }, [store, weekStart]);
 
@@ -111,13 +113,26 @@ export function AutoView({ date }: { date: string | null }) {
               <div>
                 <h2>這週可以上班的時間</h2>
                 <p className="hint">
-                  預設使用員工的固定可上班時間。點格子可以只改這一週。畫休、排休、請假會自動當作不能上班。
+                  員工在<a href="#/employees">可上班月曆</a>填的時間會帶到這裡，點格子也可以直接改；沒填的日子代表全天可以。畫休、排休、請假會自動當作不能上班。
                 </p>
               </div>
             </div>
+            {specials.length > 0 && (
+              <ul className="special-week no-print">
+                {specials.map((sp) => (
+                  <li key={sp.date}>
+                    <b>{dateRangeLabel([sp.date])}</b>
+                    <span className={`special-badge${sp.minStaff !== null ? ' need' : ''}`}>{sp.name}</span>
+                    <span>{specialNeedText(sp, fmt) || '只標記'}</span>
+                    {sp.note && <small className="muted">{sp.note}</small>}
+                  </li>
+                ))}
+              </ul>
+            )}
             <AvailabilityGrid
               employees={employees}
               dates={dates}
+              specials={specials}
               overrides={overrides}
               entryOf={entryOf}
               fmt={fmt}
@@ -136,7 +151,11 @@ export function AutoView({ date }: { date: string | null }) {
                   <a href="#/settings" onClick={() => setTimeout(() => document.getElementById('auto-rules')?.scrollIntoView(), 50)}>
                     到「設定」修改規則
                   </a>
-                  ；每個人的工時、能力、能否開收店在「員工」頁設定。
+                  ；每個人的工時、能力、能否開收店在「員工」頁設定；過年過節要加的人力在
+                  <a href="#/settings" onClick={() => setTimeout(() => document.getElementById('special-days')?.scrollIntoView(), 50)}>
+                    「節日與特殊日」
+                  </a>
+                  設定。
                 </p>
               </div>
             </div>
@@ -265,6 +284,7 @@ export function AutoView({ date }: { date: string | null }) {
 function AvailabilityGrid({
   employees,
   dates,
+  specials,
   overrides,
   entryOf,
   fmt,
@@ -274,6 +294,7 @@ function AvailabilityGrid({
 }: {
   employees: Employee[];
   dates: string[];
+  specials: SpecialDay[];
   overrides: Availability[];
   entryOf: Map<string, Entry>;
   fmt: TimeFormat;
@@ -283,16 +304,16 @@ function AvailabilityGrid({
 }) {
   const { store } = useApp();
   const rules = store!.settings.auto;
+  const specialOf = new Map(specials.map((s) => [s.date, s]));
 
-  const cell = (emp: Employee, d: string, di: number) => {
+  const cell = (emp: Employee, d: string) => {
     const entry = entryOf.get(`${emp.id}|${d}`);
-    const override = overrides.some((a) => a.employeeId === emp.id && a.date === d);
-    const av = effectiveAvailability(emp, d, di, overrides);
+    const av = effectiveAvailability(emp.id, d, overrides);
     if (entry && !isWorking(entry)) {
-      return { cls: `av-off ${OFF_LABEL[entry.type]?.cls ?? ''}`, text: OFF_LABEL[entry.type]?.short ?? '', sub: '', editable: false, av, override };
+      return { cls: `av-off ${OFF_LABEL[entry.type]?.cls ?? ''}`, text: OFF_LABEL[entry.type]?.short ?? '', sub: '', editable: false, av };
     }
     const shift = entry && isWorking(entry) ? `已排 ${formatTime(entry.start, fmt)}–${formatTime(entry.end, fmt)}` : '';
-    return { cls: `av-${av.kind}${override ? ' av-override' : ''}`, text: availabilityText(av, fmt), sub: shift, editable: canEdit, av, override };
+    return { cls: `av-${av.kind}`, text: availabilityText(av, fmt), sub: shift, editable: canEdit, av };
   };
 
   if (isPhone) {
@@ -311,13 +332,13 @@ function AvailabilityGrid({
               </div>
               <div className="pc-days">
                 {dates.map((d, di) => {
-                  const c = cell(emp, d, di);
+                  const c = cell(emp, d);
                   return (
                     <button
                       key={d}
-                      className={`pc-day av-cell ${c.cls}${isWeekend(d) ? ' weekend' : ''}`}
+                      className={`pc-day av-cell ${c.cls}${isWeekend(d) ? ' weekend' : ''}${specialOf.get(d)?.minStaff ? ' special' : ''}`}
                       disabled={!c.editable}
-                      onClick={() => onEdit({ employee: emp, date: d, current: c.av, override: c.override })}
+                      onClick={() => onEdit({ employee: emp, date: d, current: c.av })}
                     >
                       <span className="wd">{WEEKDAY_ZH[di]}</span>
                       <span className="t">{c.text}</span>
@@ -343,6 +364,7 @@ function AvailabilityGrid({
               <th key={d} className={isWeekend(d) ? 'weekend' : ''}>
                 <div className="th-day">{WEEKDAY_ZH[di]}</div>
                 <div className="th-date">{shortDate(d)}</div>
+                <SpecialBadge sp={specialOf.get(d)} fmt={fmt} />
               </th>
             ))}
           </tr>
@@ -353,7 +375,9 @@ function AvailabilityGrid({
             return (
               <tr key={emp.id}>
                 <th className="sticky-col emp-cell">
-                  <div className="emp-name">{shortName(emp)}</div>
+                  <a className="emp-name" href={`#/calendar/${emp.id}/${dates[0].slice(0, 7)}`} title="打開可上班月曆">
+                    {shortName(emp)}
+                  </a>
                   <div className="emp-sub">
                     {emp.employmentType === 'FT' ? '正職' : '兼職'} {lim.minHours ? `${lim.minHours}–` : '≤ '}
                     {lim.maxHours}h · {lim.maxDays}天
@@ -361,15 +385,11 @@ function AvailabilityGrid({
                     {!emp.canClose && ' · 不收'}
                   </div>
                 </th>
-                {dates.map((d, di) => {
-                  const c = cell(emp, d, di);
+                {dates.map((d) => {
+                  const c = cell(emp, d);
                   return (
                     <td key={d} className={c.cls}>
-                      <button
-                        className="cell-btn av-btn"
-                        disabled={!c.editable}
-                        onClick={() => onEdit({ employee: emp, date: d, current: c.av, override: c.override })}
-                      >
+                      <button className="cell-btn av-btn" disabled={!c.editable} onClick={() => onEdit({ employee: emp, date: d, current: c.av })}>
                         <span>{c.text}</span>
                         {c.sub && <small>{c.sub}</small>}
                       </button>
@@ -390,9 +410,6 @@ function AvailabilityGrid({
         </span>
         <span>
           <i className="lg av-none" />不能上班
-        </span>
-        <span>
-          <i className="lg av-override-lg" />只改這週
         </span>
       </div>
     </div>
@@ -416,14 +433,13 @@ function AvailabilityEditor({
   const [value, setValue] = useState<DayAvailability>(target.current);
   const [wholeWeek, setWholeWeek] = useState(false);
   const di = dates.indexOf(target.date);
-  const fixed = target.employee.availability?.[di];
 
-  async function save(kind?: 'default') {
+  async function save() {
     const r = await run(() =>
       api.saveAvailability(store!.id, {
         employeeId: target.employee.id,
         dates: wholeWeek ? dates : [target.date],
-        kind: kind ?? value.kind,
+        kind: value.kind,
         from: value.from,
         to: value.to,
       }),
@@ -445,11 +461,6 @@ function AvailabilityEditor({
       onClose={onClose}
       footer={
         <>
-          {target.override && (
-            <button className="btn" onClick={() => save('default')}>
-              改回固定設定
-            </button>
-          )}
           <span className="spacer" />
           <button className="btn" onClick={onClose}>
             取消
@@ -467,7 +478,8 @@ function AvailabilityEditor({
           這週每天都套用
         </label>
         <p className="hint">
-          固定設定：{fixed ? availabilityText(fixed, fmt) : '可'}。這裡的修改只影響 {shortDate(dates[0])}–{shortDate(dates[6])} 這一週。
+          想提前填好幾週，可以到{' '}
+          <a href={`#/calendar/${target.employee.id}/${target.date.slice(0, 7)}`}>{shortName(target.employee)} 的可上班月曆</a>。
         </p>
       </div>
     </Modal>

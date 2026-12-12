@@ -1,12 +1,12 @@
 import {
   normalizeSettings,
   type Availability,
-  type DayAvailability,
   type DayNote,
   type Employee,
   type Entry,
   type EntryInput,
   type MonthMeta,
+  type SpecialDay,
   type Store,
   type StoreSettings,
   type WeekMeta,
@@ -76,6 +76,16 @@ CREATE TABLE IF NOT EXISTS availability (
   PRIMARY KEY (employee_id, date)
 );
 CREATE INDEX IF NOT EXISTS availability_store_date ON availability(store_id, date);
+CREATE TABLE IF NOT EXISTS special_days (
+  store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  date TEXT NOT NULL,
+  name TEXT NOT NULL,
+  from_time REAL,
+  to_time REAL,
+  min_staff INTEGER,
+  note TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (store_id, date)
+);
 CREATE TABLE IF NOT EXISTS month_meta (
   store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
   month TEXT NOT NULL,
@@ -93,7 +103,6 @@ const EMPLOYEE_COLUMNS: [string, string][] = [
   ['min_weekly_hours', 'REAL'],
   ['max_weekly_hours', 'REAL'],
   ['max_days_per_week', 'INTEGER'],
-  ['availability', 'TEXT'],
 ];
 
 type Row = Record<string, unknown>;
@@ -153,7 +162,16 @@ const toEmployee = (r: Row): Employee => ({
   minWeeklyHours: optNumber(r.min_weekly_hours),
   maxWeeklyHours: optNumber(r.max_weekly_hours),
   maxDaysPerWeek: optNumber(r.max_days_per_week),
-  availability: parseJson<DayAvailability[] | null>(r.availability, null),
+});
+
+const toSpecialDay = (r: Row): SpecialDay => ({
+  storeId: Number(r.store_id),
+  date: String(r.date),
+  name: String(r.name),
+  from: optNumber(r.from_time),
+  to: optNumber(r.to_time),
+  minStaff: optNumber(r.min_staff),
+  note: String(r.note),
 });
 
 const toAvailability = (r: Row): Availability => ({
@@ -282,7 +300,6 @@ export function createRepo(db: SqlDatabase) {
         min_weekly_hours: e.minWeeklyHours,
         max_weekly_hours: e.maxWeeklyHours,
         max_days_per_week: e.maxDaysPerWeek,
-        availability: e.availability ? JSON.stringify(e.availability) : null,
       };
       if (e.id) {
         db.prepare(
@@ -290,17 +307,16 @@ export function createRepo(db: SqlDatabase) {
            hire_date = $hire_date, position = $position, employment_type = $employment_type,
            hourly_wage = $hourly_wage, active = $active, sort_order = $sort_order, skills = $skills,
            can_open = $can_open, can_close = $can_close, min_weekly_hours = $min_weekly_hours,
-           max_weekly_hours = $max_weekly_hours, max_days_per_week = $max_days_per_week,
-           availability = $availability WHERE id = $id`,
+           max_weekly_hours = $max_weekly_hours, max_days_per_week = $max_days_per_week WHERE id = $id`,
         ).run({ ...p, id: e.id });
         return repo.getEmployee(e.id) as Employee;
       }
       const res = db
         .prepare(
           `INSERT INTO employees (store_id, code, name_zh, name_en, hire_date, position, employment_type, hourly_wage, active,
-             sort_order, skills, can_open, can_close, min_weekly_hours, max_weekly_hours, max_days_per_week, availability)
+             sort_order, skills, can_open, can_close, min_weekly_hours, max_weekly_hours, max_days_per_week)
            VALUES ($store_id, $code, $name_zh, $name_en, $hire_date, $position, $employment_type, $hourly_wage, $active,
-             $sort_order, $skills, $can_open, $can_close, $min_weekly_hours, $max_weekly_hours, $max_days_per_week, $availability)`,
+             $sort_order, $skills, $can_open, $can_close, $min_weekly_hours, $max_weekly_hours, $max_days_per_week)`,
         )
         .run(p);
       return repo.getEmployee(Number(res.lastInsertRowid)) as Employee;
@@ -376,6 +392,24 @@ export function createRepo(db: SqlDatabase) {
     },
     deleteAvailability(employeeId: number, date: string): void {
       db.prepare('DELETE FROM availability WHERE employee_id = ? AND date = ?').run(employeeId, date);
+    },
+
+    // ---------- 特殊日 ----------
+    listSpecialDays(storeId: number, from: string, to: string): SpecialDay[] {
+      return (
+        db.prepare('SELECT * FROM special_days WHERE store_id = ? AND date BETWEEN ? AND ? ORDER BY date').all(storeId, from, to) as Row[]
+      ).map(toSpecialDay);
+    },
+    saveSpecialDay(d: SpecialDay): SpecialDay {
+      db.prepare(
+        `INSERT INTO special_days (store_id, date, name, from_time, to_time, min_staff, note) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (store_id, date) DO UPDATE SET name = excluded.name, from_time = excluded.from_time,
+           to_time = excluded.to_time, min_staff = excluded.min_staff, note = excluded.note`,
+      ).run(d.storeId, d.date, d.name, d.from, d.to, d.minStaff, d.note);
+      return d;
+    },
+    deleteSpecialDay(storeId: number, date: string): void {
+      db.prepare('DELETE FROM special_days WHERE store_id = ? AND date = ?').run(storeId, date);
     },
 
     // ---------- 每日備註 ----------

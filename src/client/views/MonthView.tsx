@@ -11,7 +11,7 @@ import {
 } from '../../shared/calc';
 import { WEEKDAY_ZH, addDays, addMonths, isValidMonth, isWeekend, monthDates, monthOf, todayLocal, weekdayIndex } from '../../shared/dates';
 import { formatHours, formatTime } from '../../shared/time';
-import type { Employee, Entry, MonthMeta, ScheduleData } from '../../shared/types';
+import type { Employee, Entry, MonthMeta, ScheduleData, SpecialDay } from '../../shared/types';
 import { api } from '../api';
 import { useApp } from '../context';
 import { navigate, useIsPhone } from '../hooks';
@@ -19,6 +19,7 @@ import { downloadCsv } from '../export';
 import { EntryEditor, type EditTarget } from '../components/EntryEditor';
 import { OFF_LABEL } from '../components/shift';
 import { Empty, Icon, Segmented } from '../components/ui';
+import { SpecialBadge, specialTitle } from '../components/specialDays';
 
 export function MonthView({ month }: { month: string | null }) {
   const { store, allEmployees, canEdit, timeFormat: fmt, run } = useApp();
@@ -64,7 +65,8 @@ export function MonthView({ month }: { month: string | null }) {
       const k = `${w.employeeId}|${w.date}`;
       warnMap.set(k, [...(warnMap.get(k) ?? []), w]);
     }
-    return { monthEntries, byEmp, rows, summaries, empSummary, warnMap };
+    const specialOf = new Map(data.specialDays.map((s) => [s.date, s]));
+    return { monthEntries, byEmp, rows, summaries, empSummary, warnMap, specialOf };
   }, [data, dates, allEmployees, settings]);
 
   const ftHours = meta?.ftHours ?? settings.ftMonthlyHours;
@@ -151,6 +153,13 @@ export function MonthView({ month }: { month: string | null }) {
                   <th key={d} className={`${isWeekend(d) ? 'weekend' : ''}${d === todayLocal() ? ' today' : ''}`}>
                     <div className="th-date">{Number(d.slice(8))}</div>
                     <div className="th-day">{WEEKDAY_ZH[weekdayIndex(d)]}</div>
+                    {view.specialOf.get(d) && (
+                      <i
+                        className={`special-dot${view.specialOf.get(d)!.minStaff !== null ? ' need' : ''}`}
+                        title={specialTitle(view.specialOf.get(d)!, fmt)}
+                        aria-label={specialTitle(view.specialOf.get(d)!, fmt)}
+                      />
+                    )}
                   </th>
                 ))}
                 <th className="total-col">工時</th>
@@ -226,7 +235,7 @@ export function MonthView({ month }: { month: string | null }) {
           </table>
         </div>
       ) : (
-        <Calendar dates={dates} entries={view.monthEntries} employees={view.rows} compact={isPhone} />
+        <Calendar dates={dates} entries={view.monthEntries} employees={view.rows} specialOf={view.specialOf} compact={isPhone} />
       )}
 
       {edit && data && (
@@ -274,7 +283,19 @@ function FtTargets({ meta, ftHours, ftOffDays, onSaved }: { meta: MonthMeta; ftH
   );
 }
 
-function Calendar({ dates, entries, employees, compact }: { dates: string[]; entries: Entry[]; employees: Employee[]; compact: boolean }) {
+function Calendar({
+  dates,
+  entries,
+  employees,
+  specialOf,
+  compact,
+}: {
+  dates: string[];
+  entries: Entry[];
+  employees: Employee[];
+  specialOf: Map<string, SpecialDay>;
+  compact: boolean;
+}) {
   const { store, timeFormat: fmt } = useApp();
   const settings = store!.settings;
   const empById = new Map(employees.map((e) => [e.id, e]));
@@ -313,6 +334,7 @@ function Calendar({ dates, entries, employees, compact }: { dates: string[]; ent
                   </span>
                 ))}
             </div>
+            <SpecialBadge sp={specialOf.get(d)} fmt={fmt} />
             {!compact && (
               <ul>
                 {day.map((e) => {

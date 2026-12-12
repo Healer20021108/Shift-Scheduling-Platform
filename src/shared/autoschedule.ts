@@ -7,10 +7,10 @@
  *
  * 一定要遵守（直接限制可選的班）：可上班時間、畫休／排休／請假、不能開店／收店、最短／最長班。
  * 幾乎一定要遵守（分數極高）：工時上限、每週天數上限、兩班間隔 11 小時、連續上班不超過 6 天、不能同班的人。
- * 盡量滿足：開店／收店人數與能力、各時段人力、值班能力、最低工時、要一起上班／一起休假的人。
+ * 盡量滿足：開店／收店人數與能力、各時段人力（含特殊日加開的人力）、值班能力、最低工時、要一起上班／一起休假的人。
  * 公平：兼職工時盡量平均（在各自上限內），開店、收店、週末班依上班天數平均分配。
  */
-import { autoBreak, isInStore, isWorking } from './calc';
+import { autoBreak, isInStore, isWorking, specialMin } from './calc';
 import { addDays, weekDates } from './dates';
 import { formatTime } from './time';
 import {
@@ -21,6 +21,7 @@ import {
   type Employee,
   type EmployeePair,
   type Entry,
+  type SpecialDay,
   type StoreSettings,
 } from './types';
 
@@ -31,8 +32,10 @@ export interface AutoScheduleInput {
   employees: Employee[];
   /** 至少包含 weekStart 前 7 天到後 7 天的班表 */
   entries: Entry[];
-  /** 本週各天的可上班時間（覆蓋員工的固定設定） */
+  /** 本週各天的可上班時間（沒設定的日子代表全天可以） */
   availability: Availability[];
+  /** 本週的特殊日（過年過節、活動），有設定人數時會提高那天的人力需求 */
+  specialDays?: SpecialDay[];
   /** keep：保留本週已排的班，只排空白；replace：重排本週一般班（保留畫休、外派、訓練、支援人員） */
   mode: 'keep' | 'replace';
   seed?: number;
@@ -108,11 +111,11 @@ export function employeeLimits(emp: Employee, rules: AutoRules) {
   };
 }
 
-export function effectiveAvailability(emp: Employee, date: string, weekday: number, overrides: Availability[]): DayAvailability {
-  const o = overrides.find((a) => a.employeeId === emp.id && a.date === date);
-  if (o) return o;
-  return emp.availability?.[weekday] ?? ALL_DAY;
+/** 某位員工某天的可上班時間；沒設定代表全天可以 */
+export function effectiveAvailability(employeeId: number, date: string, list: Availability[]): DayAvailability {
+  return list.find((a) => a.employeeId === employeeId && a.date === date) ?? ALL_DAY;
 }
+
 
 /** 可重現的亂數 */
 function mulberry32(seed: number) {
@@ -198,6 +201,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
   const inWeek = new Set(dates);
 
   // ---------- 每天的人力需求 ----------
+  const specialOf = new Map((input.specialDays ?? []).map((s) => [s.date, s]));
   const days: DayInfo[] = dates.map((date, d) => {
     const bh = settings.businessHours[d];
     const closed = !bh || bh.closed || bh.close <= bh.open;
@@ -214,6 +218,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
       else {
         r = settings.minStaff;
         for (const p of rules.peaks) if (p.days.includes(d) && t >= p.from - 1e-9 && t < p.to - 1e-9) r = Math.max(r, p.min);
+        r = Math.max(r, specialMin(specialOf.get(date), t, bh.open, bh.close));
       }
       if (k === 0) r = Math.max(r, rules.openCount[d]);
       if (k === n - 1) r = Math.max(r, rules.closeCount[d]);
@@ -322,7 +327,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     for (let d = 0; d < 7; d++) {
       const day = days[d];
       if (day.closed || blocked[i][d] || fixed[i][d]) continue;
-      const av = effectiveAvailability(info.emp, day.date, d, input.availability);
+      const av = effectiveAvailability(info.emp.id, day.date, input.availability);
       if (av.kind === 'none') continue;
       let ws = day.start;
       let we = day.end;

@@ -7,6 +7,7 @@ import { MonthView } from './views/MonthView';
 import { EmployeesView } from './views/EmployeesView';
 import { SettingsView } from './views/SettingsView';
 import { AutoView } from './views/AutoView';
+import { AvailabilityView } from './views/AvailabilityView';
 import { LocalNotice, UpdateBanner } from '@local';
 
 const NAV: { view: Route['view']; href: string; label: string; icon: string }[] = [
@@ -20,6 +21,8 @@ const NAV: { view: Route['view']; href: string; label: string; icon: string }[] 
 export function App() {
   const { ready, loadError, stores, store, selectStore, authRequired, canEdit, logout, toasts } = useApp();
   const route = useHashRoute();
+  // 員工的可上班月曆屬於「員工」頁
+  const navView = route.view === 'calendar' ? 'employees' : route.view;
   const [loginOpen, setLoginOpen] = useState(false);
 
   if (!ready) return <div className="splash">載入中…</div>;
@@ -54,7 +57,7 @@ export function App() {
         )}
         <nav className="topnav">
           {NAV.map((n) => (
-            <a key={n.view} href={n.href} className={route.view === n.view ? 'active' : ''}>
+            <a key={n.view} href={n.href} className={navView === n.view ? 'active' : ''}>
               <Icon name={n.icon} size={16} />
               {n.label}
             </a>
@@ -87,12 +90,13 @@ export function App() {
         {route.view === 'month' && <MonthView month={route.month} />}
         {route.view === 'auto' && <AutoView date={route.date} />}
         {route.view === 'employees' && <EmployeesView />}
+        {route.view === 'calendar' && <AvailabilityView employeeId={route.employeeId} month={route.month} />}
         {route.view === 'settings' && <SettingsView />}
       </main>
 
       <nav className="bottomnav no-print">
         {NAV.map((n) => (
-          <a key={n.view} href={n.href} className={route.view === n.view ? 'active' : ''}>
+          <a key={n.view} href={n.href} className={navView === n.view ? 'active' : ''}>
             <Icon name={n.icon} size={22} />
             <span>{n.label}</span>
           </a>

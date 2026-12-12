@@ -20,13 +20,15 @@ export type Route =
   | { view: 'month'; month: string | null }
   | { view: 'auto'; date: string | null }
   | { view: 'employees' }
+  | { view: 'calendar'; employeeId: number | null; month: string | null }
   | { view: 'settings' };
 
 function parseHash(hash: string): Route {
-  const [view, arg] = hash.replace(/^#\/?/, '').split('/');
+  const [view, arg, arg2] = hash.replace(/^#\/?/, '').split('/');
   if (view === 'month') return { view: 'month', month: arg || null };
   if (view === 'auto') return { view: 'auto', date: arg || null };
   if (view === 'employees') return { view: 'employees' };
+  if (view === 'calendar') return { view: 'calendar', employeeId: Number(arg) || null, month: arg2 || null };
   if (view === 'settings') return { view: 'settings' };
   return { view: 'week', date: arg || null };
 }

@@ -96,17 +96,44 @@ describe('API', () => {
     expect(bad.data.error).toContain('要一起上班');
   });
 
-  it('可上班時間：設定、改回固定設定', async () => {
-    const emp = (await call('POST', '/stores/1/employees', { nameZh: '乙', availability: Array(7).fill({ kind: 'window', from: 17, to: null }) }, token)).data;
-    expect(emp.availability[0]).toEqual({ kind: 'window', from: 17, to: null });
+  it('可上班時間：設定、改回全天可以', async () => {
+    const emp = (await call('POST', '/stores/1/employees', { nameZh: '乙' }, token)).data;
     const bad = await call('PUT', '/stores/1/availability', { employeeId: emp.id, date: '2026-12-28', kind: 'window', from: 18, to: 10 }, token);
     expect(bad.status).toBe(400);
     await call('PUT', '/stores/1/availability', { employeeId: emp.id, dates: ['2026-12-28', '2026-12-29'], kind: 'none' }, token);
     let list = (await call('GET', '/stores/1/availability?from=2026-12-28&to=2027-01-03')).data;
     expect(list.filter((a: { employeeId: number }) => a.employeeId === emp.id)).toHaveLength(2);
     await call('PUT', '/stores/1/availability', { employeeId: emp.id, date: '2026-12-28', kind: 'default' }, token);
+    await call('PUT', '/stores/1/availability', { employeeId: emp.id, dates: ['2026-12-30'], kind: 'window', from: 14, to: null }, token);
+    await call('PUT', '/stores/1/availability', { employeeId: emp.id, dates: ['2026-12-29'], kind: 'any' }, token);
     list = (await call('GET', '/stores/1/availability?from=2026-12-28&to=2027-01-03')).data;
-    expect(list.filter((a: { employeeId: number }) => a.employeeId === emp.id)).toHaveLength(1);
+    expect(list.filter((a: { employeeId: number }) => a.employeeId === emp.id)).toEqual([
+      { storeId: 1, employeeId: emp.id, date: '2026-12-30', kind: 'window', from: 14, to: null },
+    ]);
+  });
+
+  it('特殊日：新增多天、查詢、刪除，班表資料也會帶出來', async () => {
+    const days = ['2027-02-06', '2027-02-07', '2027-02-08'];
+    expect((await call('PUT', '/stores/1/special-days', { dates: days, name: '春節', from: 12, to: 20, minStaff: 4 })).status).toBe(401);
+    const bad = await call('PUT', '/stores/1/special-days', { dates: days, name: '', minStaff: 4 }, token);
+    expect(bad.status).toBe(400);
+    expect((await call('PUT', '/stores/1/special-days', { dates: days, name: '春節', from: 20, to: 12 }, token)).status).toBe(400);
+    const saved = await call('PUT', '/stores/1/special-days', { dates: days, name: '春節', from: 12, to: 20, minStaff: 4, note: '初一到初三' }, token);
+    expect(saved.data).toHaveLength(3);
+    await call('PUT', '/stores/1/special-days', { date: '2027-02-05', name: '除夕' }, token);
+    const upcoming = (await call('GET', '/stores/1/special-days?from=2027-02-01')).data;
+    expect(upcoming.map((d: { date: string; name: string }) => `${d.date} ${d.name}`)).toEqual([
+      '2027-02-05 除夕',
+      '2027-02-06 春節',
+      '2027-02-07 春節',
+      '2027-02-08 春節',
+    ]);
+    expect(upcoming[0]).toMatchObject({ from: null, to: null, minStaff: null });
+    expect(upcoming[1]).toMatchObject({ from: 12, to: 20, minStaff: 4, note: '初一到初三' });
+    const sched = (await call('GET', '/stores/1/schedule?from=2027-02-01&to=2027-02-07')).data;
+    expect(sched.specialDays).toHaveLength(3);
+    expect((await call('DELETE', '/stores/1/special-days', { dates: ['2027-02-07', '2027-02-08'] }, token)).status).toBe(204);
+    expect((await call('GET', '/stores/1/special-days?from=2027-02-01')).data).toHaveLength(2);
   });
 
   it('自動排班：產生建議、套用', async () => {

@@ -67,7 +67,21 @@ describe('每日統計與人力指標', () => {
   });
   it('找出人力不足的時段', () => {
     const { gaps } = coverage(d, 0, [shift(1, d, 10, 21.5), shift(2, d, 12, 21.5)], s);
-    expect(gaps).toEqual([{ from: 10, to: 12, minCount: 1 }]);
+    expect(gaps).toEqual([{ from: 10, to: 12, minCount: 1, need: 2 }]);
+  });
+  it('特殊日的時段要求較多人力', () => {
+    const special = { storeId: 1, date: d, name: '聖誕節', from: 14, to: 18, minStaff: 3, note: '' };
+    const { gaps, slots } = coverage(d, 0, [shift(1, d, 10, 21.5), shift(2, d, 10, 21.5)], s, special);
+    expect(gaps).toEqual([{ from: 14, to: 18, minCount: 2, need: 3 }]);
+    expect(slots.find((x) => x.time === 13.5)!.need).toBe(2);
+    expect(slots.find((x) => x.time === 14)!.need).toBe(3);
+    // 平常不足和特殊日不足分開列
+    const empty = coverage(d, 0, [], s, special).gaps;
+    expect(empty.map((g) => [g.from, g.to, g.need])).toEqual([
+      [10, 14, 2],
+      [14, 18, 3],
+      [18, 21.5, 2],
+    ]);
   });
 });
 

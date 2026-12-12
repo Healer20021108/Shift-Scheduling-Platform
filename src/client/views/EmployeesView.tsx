@@ -1,11 +1,8 @@
 import { useState } from 'react';
 import { employeeLimits } from '../../shared/autoschedule';
-import { WEEKDAY_ZH } from '../../shared/dates';
-import type { TimeFormat } from '../../shared/time';
-import { ALL_DAY, type AutoRules, type DayAvailability, type Employee } from '../../shared/types';
+import type { AutoRules, Employee } from '../../shared/types';
 import { api } from '../api';
 import { useApp } from '../context';
-import { AvailabilityInput, availabilityText } from '../components/availability';
 import { Empty, Icon, Modal } from '../components/ui';
 
 type Draft = Omit<Employee, 'id' | 'storeId' | 'sortOrder'> & { id?: number };
@@ -25,11 +22,10 @@ const blank = (position: string): Draft => ({
   minWeeklyHours: null,
   maxWeeklyHours: null,
   maxDaysPerWeek: null,
-  availability: null,
 });
 
 export function EmployeesView() {
-  const { store, allEmployees, reloadEmployees, canEdit, run, timeFormat } = useApp();
+  const { store, allEmployees, reloadEmployees, canEdit, run } = useApp();
   const rules = store!.settings.auto;
   const [showInactive, setShowInactive] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -94,27 +90,36 @@ export function EmployeesView() {
                     .filter(Boolean)
                     .join(' · ')}
                 </div>
-                <EmployeeRules emp={emp} rules={rules} fmt={timeFormat} />
+                <EmployeeRules emp={emp} rules={rules} />
               </div>
-              {canEdit && (
-                <div className="er-actions">
-                  <button className="icon-btn" onClick={() => move(emp, -1)} disabled={idx === 0} aria-label="往上移">
-                    <Icon name="up" />
-                  </button>
-                  <button className="icon-btn" onClick={() => move(emp, 1)} disabled={idx === list.length - 1} aria-label="往下移">
-                    <Icon name="down" />
-                  </button>
-                  <button className="btn small" onClick={() => setDraft({ ...emp })}>
-                    編輯
-                  </button>
-                  <button className="btn small" onClick={() => toggleActive(emp)}>
-                    {emp.active ? '停用' : '啟用'}
-                  </button>
-                  <button className="btn small danger-ghost" onClick={() => remove(emp)}>
-                    刪除
-                  </button>
-                </div>
-              )}
+              <div className="er-actions">
+                {canEdit && (
+                  <>
+                    <button className="icon-btn" onClick={() => move(emp, -1)} disabled={idx === 0} aria-label="往上移">
+                      <Icon name="up" />
+                    </button>
+                    <button className="icon-btn" onClick={() => move(emp, 1)} disabled={idx === list.length - 1} aria-label="往下移">
+                      <Icon name="down" />
+                    </button>
+                  </>
+                )}
+                <a className="btn small" href={`#/calendar/${emp.id}`}>
+                  <Icon name="month" size={15} /> 可上班月曆
+                </a>
+                {canEdit && (
+                  <>
+                    <button className="btn small" onClick={() => setDraft({ ...emp })}>
+                      編輯
+                    </button>
+                    <button className="btn small" onClick={() => toggleActive(emp)}>
+                      {emp.active ? '停用' : '啟用'}
+                    </button>
+                    <button className="btn small danger-ghost" onClick={() => remove(emp)}>
+                      刪除
+                    </button>
+                  </>
+                )}
+              </div>
             </li>
           ))}
         </ul>
@@ -136,19 +141,8 @@ export function EmployeesView() {
   );
 }
 
-function EmployeeRules({ emp, rules, fmt }: { emp: Employee; rules: AutoRules; fmt: TimeFormat }) {
+function EmployeeRules({ emp, rules }: { emp: Employee; rules: AutoRules }) {
   const lim = employeeLimits(emp, rules);
-  // 時段相同的日子放在一起，不能上班的日子放最後，例如「一二四五 13.5 後；三六日 不可」
-  const groups = new Map<string, string[]>();
-  (emp.availability ?? []).forEach((a, d) => {
-    if (a.kind === 'any') return;
-    const text = availabilityText(a, fmt);
-    groups.set(text, [...(groups.get(text) ?? []), WEEKDAY_ZH[d]]);
-  });
-  const offText = availabilityText({ kind: 'none', from: null, to: null }, fmt);
-  const limited = [...groups]
-    .sort(([a], [b]) => Number(a === offText) - Number(b === offText))
-    .map(([text, days]) => `${days.join('')} ${text}`);
   return (
     <div className="emp-rules">
       <span className="chip">
@@ -162,13 +156,12 @@ function EmployeeRules({ emp, rules, fmt }: { emp: Employee; rules: AutoRules; f
       ))}
       {!emp.canOpen && <span className="chip chip-no">不開店</span>}
       {!emp.canClose && <span className="chip chip-no">不收店</span>}
-      {limited.length > 0 && <span className="chip chip-wrap">可上班：{limited.join('；')}</span>}
     </div>
   );
 }
 
 function EmployeeForm({ draft, positions, onClose, onSaved }: { draft: Draft; positions: string[]; onClose: () => void; onSaved: () => void }) {
-  const { store, run, timeFormat } = useApp();
+  const { store, run } = useApp();
   const settings = store!.settings;
   const rules = settings.auto;
   const [d, setD] = useState<Draft>(draft);
@@ -179,13 +172,7 @@ function EmployeeForm({ draft, positions, onClose, onSaved }: { draft: Draft; po
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD({ ...d, [k]: v });
   const valid = Boolean(d.nameZh.trim() || d.nameEn.trim());
   const ft = d.employmentType === 'FT';
-  const week: DayAvailability[] = d.availability ?? Array.from({ length: 7 }, () => ALL_DAY);
   const numOrNull = (v: string) => (v.trim() === '' ? null : Number(v));
-
-  const setDay = (i: number, v: DayAvailability) => {
-    const next = week.map((x, j) => (j === i ? v : x));
-    set('availability', next.every((x) => x.kind === 'any') ? null : next);
-  };
 
   async function save() {
     if (!valid) return;
@@ -319,18 +306,9 @@ function EmployeeForm({ draft, positions, onClose, onSaved }: { draft: Draft; po
           </label>
         </div>
 
-        <div className="field">
-          <span>固定可上班時間（每週）</span>
-          <div className="avail-week">
-            {week.map((av, i) => (
-              <div key={i} className="avail-day">
-                <b className={i >= 5 ? 'weekend' : ''}>星期{WEEKDAY_ZH[i]}</b>
-                <AvailabilityInput value={av} onChange={(v) => setDay(i, v)} fmt={timeFormat} compact />
-              </div>
-            ))}
-          </div>
-          <p className="hint">某一週有特別安排（例如考試），可以到「自動排班」頁面調整那一天。</p>
-        </div>
+        <p className="hint">
+          每天可以上班的時間請在員工列表按「可上班月曆」填寫，可以提前填好幾週後的。
+        </p>
         <button type="submit" hidden />
       </form>
     </Modal>

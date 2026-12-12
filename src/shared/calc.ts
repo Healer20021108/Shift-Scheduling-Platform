@@ -1,5 +1,5 @@
 import { addDays } from './dates';
-import type { Employee, Entry, StoreSettings } from './types';
+import type { Employee, Entry, SpecialDay, StoreSettings } from './types';
 
 const EPS = 1e-9;
 
@@ -152,23 +152,35 @@ export function laborMetrics(
   };
 }
 
+/** 特殊日在 t 這個時間點要求的最少人數（沒有要求回傳 0） */
+export function specialMin(sp: SpecialDay | undefined, t: number, open: number, close: number): number {
+  if (!sp || sp.minStaff === null) return 0;
+  const from = sp.from ?? open;
+  const to = sp.to ?? close;
+  return t >= from - EPS && t < to - EPS ? sp.minStaff : 0;
+}
+
 export interface CoverageSlot {
   time: number;
   count: number;
+  /** 這個時段最少要幾人 */
+  need: number;
 }
 
 export interface CoverageGap {
   from: number;
   to: number;
   minCount: number;
+  need: number;
 }
 
-/** 營業時間內每 30 分鐘的在店人數，以及低於最少人力的時段 */
+/** 營業時間內每 30 分鐘的在店人數，以及低於最少人力（特殊日有設定時取較高者）的時段 */
 export function coverage(
   date: string,
   weekday: number,
   entries: Entry[],
   s: StoreSettings,
+  special?: SpecialDay,
 ): { slots: CoverageSlot[]; gaps: CoverageGap[] } {
   const bh = s.businessHours[weekday];
   if (!bh || bh.closed || bh.close <= bh.open) return { slots: [], gaps: [] };
@@ -179,17 +191,18 @@ export function coverage(
     for (const e of working) {
       if ((e.start as number) <= t + EPS && (e.end as number) > t + EPS) people.add(personKey(e));
     }
-    slots.push({ time: t, count: people.size });
+    slots.push({ time: t, count: people.size, need: Math.max(s.minStaff, specialMin(special, t, bh.open, bh.close)) });
   }
   const gaps: CoverageGap[] = [];
   for (const slot of slots) {
-    if (slot.count >= s.minStaff) continue;
+    if (slot.count >= slot.need) continue;
     const last = gaps[gaps.length - 1];
-    if (last && Math.abs(last.to - slot.time) < EPS) {
+    // 需要的人數不同就分開列，例如平常 1 人、特殊日下午 4 人
+    if (last && Math.abs(last.to - slot.time) < EPS && last.need === slot.need) {
       last.to = slot.time + 0.5;
       last.minCount = Math.min(last.minCount, slot.count);
     } else {
-      gaps.push({ from: slot.time, to: slot.time + 0.5, minCount: slot.count });
+      gaps.push({ from: slot.time, to: slot.time + 0.5, minCount: slot.count, need: slot.need });
     }
   }
   return { slots, gaps };

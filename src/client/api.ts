@@ -8,6 +8,7 @@ import type {
   EntryInput,
   MonthMeta,
   ScheduleData,
+  SpecialDay,
   Store,
   StoreSettings,
   WeekMeta,
@@ -100,6 +101,12 @@ export const api = {
     storeId: number,
     body: { employeeId: number; dates: string[]; kind: AvailabilityKind | 'default'; from?: number | null; to?: number | null },
   ) => request<Availability[]>('PUT', `/stores/${storeId}/availability`, body),
+  /** 不給 to 就列出 from 之後全部的特殊日 */
+  specialDays: (storeId: number, from: string, to?: string) =>
+    request<SpecialDay[]>('GET', `/stores/${storeId}/special-days?from=${from}${to ? `&to=${to}` : ''}`),
+  saveSpecialDays: (storeId: number, body: Omit<SpecialDay, 'storeId' | 'date'> & { dates: string[] }) =>
+    request<SpecialDay[]>('PUT', `/stores/${storeId}/special-days`, body),
+  deleteSpecialDays: (storeId: number, dates: string[]) => request<void>('DELETE', `/stores/${storeId}/special-days`, { dates }),
   autoSchedule: (storeId: number, weekStart: string, mode: 'keep' | 'replace', seed?: number) =>
     request<AutoPreview>('POST', `/stores/${storeId}/auto-schedule`, { weekStart, mode, seed }),
   applyAutoSchedule: (storeId: number, weekStart: string, shifts: ProposedShift[], replacedIds: number[]) =>

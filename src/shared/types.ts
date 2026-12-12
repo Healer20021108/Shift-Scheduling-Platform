@@ -104,11 +104,24 @@ export interface DayAvailability {
   to: number | null;
 }
 
-/** 某一天的可上班時間（覆蓋員工的固定設定） */
+/** 某位員工某一天的可上班時間；沒有設定的日子代表全天都可以 */
 export interface Availability extends DayAvailability {
   storeId: number;
   employeeId: number;
   date: string;
+}
+
+/** 特殊日（過年過節、活動）：先標出來，需要多一點人力時可以設定人數 */
+export interface SpecialDay {
+  storeId: number;
+  date: string;
+  name: string;
+  /** 需要較多人力的時段；null 代表從開店起／到打烊 */
+  from: number | null;
+  to: number | null;
+  /** 這個時段至少幾人；null 代表只是標記，不改變人力需求 */
+  minStaff: number | null;
+  note: string;
 }
 
 export interface Store {
@@ -139,8 +152,6 @@ export interface Employee {
   minWeeklyHours: number | null;
   maxWeeklyHours: number | null;
   maxDaysPerWeek: number | null;
-  /** 固定每週可上班時間（星期一～日），null 代表全天都可以 */
-  availability: DayAvailability[] | null;
 }
 
 export interface Entry {
@@ -192,6 +203,7 @@ export interface MonthMeta {
 export interface ScheduleData {
   entries: Entry[];
   dayNotes: DayNote[];
+  specialDays: SpecialDay[];
 }
 
 export function defaultSettings(): StoreSettings {

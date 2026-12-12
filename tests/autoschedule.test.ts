@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { autoSchedule, type AutoScheduleInput } from '../src/shared/autoschedule';
 import { entryHours, scheduleWarnings } from '../src/shared/calc';
 import { addDays, weekDates } from '../src/shared/dates';
-import { defaultSettings, type Employee, type Entry, type StoreSettings } from '../src/shared/types';
+import { defaultSettings, type Availability, type DayAvailability, type Employee, type Entry, type StoreSettings } from '../src/shared/types';
 import { makeEmployee, makeOff, makeShift } from './helpers';
 
 const WEEK = '2026-12-28';
@@ -32,6 +32,12 @@ function run(employees: Employee[], s: StoreSettings, extra: Partial<AutoSchedul
 function asEntries(result: ReturnType<typeof run>): Entry[] {
   return result.shifts.map((sh) => makeShift(sh.employeeId, sh.date, sh.start, sh.end));
 }
+
+/** 某位員工這週每天的可上班時間 */
+const weekAvail = (employeeId: number, pick: (d: number) => DayAvailability): Availability[] =>
+  dates.map((date, d) => ({ storeId: 1, employeeId, date, ...pick(d) }));
+const ANY: DayAvailability = { kind: 'any', from: null, to: null };
+const NONE: DayAvailability = { kind: 'none', from: null, to: null };
 
 const workDays = (result: ReturnType<typeof run>, id: number) => result.shifts.filter((sh) => sh.employeeId === id).map((sh) => sh.date);
 const nested = (a: string[], b: string[]) => a.every((d) => b.includes(d)) || b.every((d) => a.includes(d));
@@ -91,10 +97,12 @@ describe('自動排班', () => {
 
   it('遵守可上班時間與畫休', () => {
     const employees = team();
-    employees[4].availability = Array.from({ length: 7 }, () => ({ kind: 'window' as const, from: 17, to: null }));
     const result = run(employees, settings(), {
       entries: [makeOff(2, dates[2]), makeOff(3, dates[5], 'leave')],
-      availability: [{ storeId: 1, employeeId: 6, date: dates[0], kind: 'none', from: null, to: null }],
+      availability: [
+        ...weekAvail(5, () => ({ kind: 'window', from: 17, to: null })),
+        { storeId: 1, employeeId: 6, date: dates[0], kind: 'none', from: null, to: null },
+      ],
     });
     for (const sh of result.shifts) {
       if (sh.employeeId === 5) expect(sh.start).toBeGreaterThanOrEqual(17);
@@ -177,10 +185,25 @@ describe('自動排班', () => {
   it('做不到「一起上班」時列在問題裡', () => {
     const employees = team();
     // 2 只能上一～三，3 只能上四～日：不可能同一天上班
-    employees[1].availability = Array.from({ length: 7 }, (_, d) => (d < 3 ? { kind: 'any' as const, from: null, to: null } : { kind: 'none' as const, from: null, to: null }));
-    employees[2].availability = Array.from({ length: 7 }, (_, d) => (d >= 3 ? { kind: 'any' as const, from: null, to: null } : { kind: 'none' as const, from: null, to: null }));
-    const result = run(employees, settings({ together: [{ a: 2, b: 3 }] }));
+    const result = run(employees, settings({ together: [{ a: 2, b: 3 }] }), {
+      availability: [...weekAvail(2, (d) => (d < 3 ? ANY : NONE)), ...weekAvail(3, (d) => (d >= 3 ? ANY : NONE))],
+    });
     expect(result.issues.some((i) => i.message.includes('要一起上班'))).toBe(true);
+  });
+
+  it('特殊日設定的人數會提高那天的人力需求', () => {
+    const employees = team();
+    const s = settings({ peaks: [] });
+    s.minStaff = 1;
+    const christmas = dates[3];
+    const special = { storeId: 1, date: christmas, name: '聖誕節', from: 14, to: 20, minStaff: 5, note: '' };
+    const count = (shifts: ReturnType<typeof run>['shifts'], t: number) =>
+      shifts.filter((sh) => sh.date === christmas && sh.start <= t && sh.end > t).length;
+    const plain = run(employees, s);
+    const busy = run(employees, s, { specialDays: [special] });
+    for (const t of [14, 16, 18, 19.5]) expect(count(busy.shifts, t)).toBeGreaterThanOrEqual(5);
+    expect(count(plain.shifts, 16)).toBeLessThan(5);
+    expect(busy.issues.filter((i) => i.date === christmas)).toEqual([]);
   });
 
   it('同樣的種子會得到同樣的結果', () => {

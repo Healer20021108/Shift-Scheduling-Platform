@@ -5,6 +5,7 @@ import { api } from '../api';
 import { useApp } from '../context';
 import { Icon, Segmented, TimeSelect } from '../components/ui';
 import { AutoRulesEditor } from '../components/AutoRulesEditor';
+import { SpecialDaysCard } from '../components/specialDays';
 import { LocalDataCard } from '@local';
 
 const lines = (s: string) =>
@@ -230,6 +231,8 @@ export function SettingsView() {
       </h2>
       <AutoRulesEditor rules={s.auto} onChange={(auto) => set('auto', auto)} skills={lines(skillText)} employees={employees} fmt={timeFormat} />
       </fieldset>
+
+      <SpecialDaysCard />
 
       <section className="card">
         <h2>顯示</h2>

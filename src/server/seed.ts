@@ -1,5 +1,5 @@
 import { addDays, startOfWeek, todayLocal } from '../shared/dates';
-import { defaultSettings, type DayAvailability, type Employee, type EntryInput } from '../shared/types';
+import { defaultSettings, type DayAvailability, type Employee, type EntryInput, type SpecialDay } from '../shared/types';
 import type { Repo } from './db';
 
 /**
@@ -20,26 +20,69 @@ const DEMO_STAFF: [nameEn: string, position: string, type: 'FT' | 'PT'][] = [
   ['Joanna', 'PT值班經理', 'PT'],
 ];
 
-const ANY: DayAvailability = { kind: 'any', from: null, to: null };
-const NONE: DayAvailability = { kind: 'none', from: null, to: null };
-/** 每週固定可上班時間：off = 不能上班的星期（0 = 一），from / to = 其他天的時段 */
-const week = (off: number[], from: number | null = null, to: number | null = null): DayAvailability[] =>
-  [0, 1, 2, 3, 4, 5, 6].map((d) => (off.includes(d) ? NONE : from === null && to === null ? ANY : { kind: 'window', from, to }));
-
-/** 示範用的自動排班設定（依序對應 DEMO_EMPLOYEES，依班表上的畫休與上班時段整理） */
+/** 示範用的自動排班設定（依序對應 DEMO_STAFF） */
 const DEMO_AUTO: Partial<Employee>[] = [
   { maxWeeklyHours: 8 },
   { skills: ['值班', '清帳', '訂貨'] },
-  { canOpen: false, maxWeeklyHours: 16, availability: week([2, 5, 6], 13.5) },
-  { skills: ['值班', '訂貨'], canClose: false, maxWeeklyHours: 16, availability: week([1, 4, 6], null, 16) },
-  { skills: ['值班', '清帳', '訂貨'], maxWeeklyHours: 20, availability: week([3, 5]) },
-  { skills: ['值班', '清帳'], canOpen: false, maxWeeklyHours: 20, availability: week([0, 3], 16) },
-  { maxWeeklyHours: 12, availability: [...week([5], 17).slice(0, 6), ANY] },
-  { canOpen: false, maxWeeklyHours: 16, availability: week([2, 3], 16) },
-  { skills: ['值班', '清帳'], canOpen: false, maxWeeklyHours: 20, availability: week([0, 4, 5, 6], 14) },
-  { maxWeeklyHours: 24, availability: week([5]) },
-  { skills: ['值班', '清帳'], canOpen: false, maxWeeklyHours: 20, availability: week([5], 13.5) },
+  { canOpen: false, maxWeeklyHours: 16 },
+  { skills: ['值班', '訂貨'], canClose: false, maxWeeklyHours: 16 },
+  { skills: ['值班', '清帳', '訂貨'], maxWeeklyHours: 20 },
+  { skills: ['值班', '清帳'], canOpen: false, maxWeeklyHours: 20 },
+  { maxWeeklyHours: 12 },
+  { canOpen: false, maxWeeklyHours: 16 },
+  { skills: ['值班', '清帳'], canOpen: false, maxWeeklyHours: 20 },
+  { maxWeeklyHours: 24 },
+  { skills: ['值班', '清帳'], canOpen: false, maxWeeklyHours: 20 },
 ];
+
+const ANY: DayAvailability = { kind: 'any', from: null, to: null };
+const NONE: DayAvailability = { kind: 'none', from: null, to: null };
+/** 一週的可上班時間：off = 不能上班的星期（0 = 一），from / to = 其他天的時段 */
+const week = (off: number[], from: number | null = null, to: number | null = null): DayAvailability[] =>
+  [0, 1, 2, 3, 4, 5, 6].map((d) => (off.includes(d) ? NONE : from === null && to === null ? ANY : { kind: 'window', from, to }));
+
+/** 每位夥伴每週給的可上班時間（依班表上的畫休與上班時段整理），示範資料填這週起四週 */
+const DEMO_AVAIL: DayAvailability[][] = [
+  week([]),
+  week([]),
+  week([2, 5, 6], 13.5),
+  week([1, 4, 6], null, 16),
+  week([3, 5]),
+  week([0, 3], 16),
+  [...week([5], 17).slice(0, 6), ANY],
+  week([2, 3], 16),
+  week([0, 4, 5, 6], 14),
+  week([5]),
+  week([5], 13.5),
+];
+const AVAIL_WEEKS = 4;
+
+/** 下一次出現的日期（今天或之後），mmdd 例如 '12-24' */
+function nextDate(today: string, mmdd: string): string {
+  const year = Number(today.slice(0, 4));
+  const d = `${year}-${mmdd}`;
+  return d >= today ? d : `${year + 1}-${mmdd}`;
+}
+
+/** 農曆除夕（國曆），示範資料用 */
+const LUNAR_NEW_YEAR_EVE = ['2026-02-16', '2027-02-05', '2028-01-25', '2029-02-12', '2030-02-02'];
+
+/** 接下來的節日，示範「需要多一點人力」的設定 */
+function demoSpecialDays(today: string): Omit<SpecialDay, 'storeId'>[] {
+  const day = (date: string, name: string, from: number | null, to: number | null, minStaff: number | null, note = '') => ({ date, name, from, to, minStaff, note });
+  const days = [
+    day(nextDate(today, '12-24'), '聖誕夜', 14, 22, 4, '聖誕禮盒取貨'),
+    day(nextDate(today, '12-25'), '聖誕節', 14, 22, 4),
+    day(nextDate(today, '12-31'), '跨年夜', 16, 22, 4),
+    day(nextDate(today, '01-01'), '元旦', 12, 20, 3),
+  ];
+  const eve = LUNAR_NEW_YEAR_EVE.find((d) => d >= today);
+  if (eve) {
+    days.push(day(eve, '除夕', null, null, null, '確認營業時間，可能提早打烊'));
+    for (let i = 1; i <= 3; i++) days.push(day(addDays(eve, i), '春節', 12, 20, 3, '初一～初三'));
+  }
+  return days;
+}
 
 type Cell = null | 'R' | 'A' | [number, number, Partial<Pick<EntryInput, 'tag' | 'location' | 'training'>>?];
 
@@ -133,11 +176,25 @@ export function seedIfEmpty(repo: Repo, withDemo: boolean): void {
         minWeeklyHours: null,
         maxWeeklyHours: null,
         maxDaysPerWeek: null,
-        availability: null,
         ...DEMO_AUTO[i],
       }),
     );
-    const thisWeek = startOfWeek(todayLocal());
+    const today = todayLocal();
+    const thisWeek = startOfWeek(today);
+    // 每位夥伴這週起四週的可上班時間（員工頁的月曆可以看到）
+    for (let w = 0; w < AVAIL_WEEKS; w++) {
+      DEMO_AVAIL.forEach((days, ei) => {
+        days.forEach((av, d) => {
+          if (av.kind === 'any') return;
+          repo.saveAvailability({ storeId: store.id, employeeId: employees[ei].id, date: addDays(thisWeek, w * 7 + d), ...av });
+        });
+      });
+    }
+    // 三週後 Isa 請了三天假，示範提前填寫
+    for (let d = 0; d < 3; d++) {
+      repo.saveAvailability({ storeId: store.id, employeeId: employees[4].id, date: addDays(thisWeek, 21 + d), ...NONE });
+    }
+    for (const sp of demoSpecialDays(today)) repo.saveSpecialDay({ storeId: store.id, ...sp });
     // 上週和這週有班表；下週起留白，可以用「自動排班」試排
     for (const weekOffset of [-7, 0]) {
       const weekStart = addDays(thisWeek, weekOffset);

@@ -10,6 +10,7 @@ import {
   shortName,
   suggestDuty,
   summarizeDay,
+  type CoverageGap,
   type CoverageSlot,
   type ScheduleWarning,
 } from '../../shared/calc';
@@ -25,7 +26,7 @@ import {
   weekdayIndex,
 } from '../../shared/dates';
 import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
-import type { DayNote, Employee, Entry, ScheduleData, StoreSettings, WeekMeta } from '../../shared/types';
+import type { DayNote, Employee, Entry, ScheduleData, SpecialDay, StoreSettings, WeekMeta } from '../../shared/types';
 import { api } from '../api';
 import { useApp } from '../context';
 import { navigate, useIsPhone } from '../hooks';
@@ -34,6 +35,7 @@ import { EntryEditor, type EditTarget } from '../components/EntryEditor';
 import { DayNoteEditor, MetricsPanel } from '../components/WeekPanels';
 import { EntryChips, OFF_LABEL, ShiftCell, TimeBar, WarningDot, shiftText } from '../components/shift';
 import { Empty, Icon, Modal, Segmented } from '../components/ui';
+import { SpecialBadge, specialNeedText } from '../components/specialDays';
 
 const emptyNote = (storeId: number, date: string): DayNote => ({
   storeId,
@@ -103,7 +105,8 @@ export function WeekView({ date }: { date: string | null }) {
     const allGuestNames = [...new Set(data.entries.filter((e) => e.employeeId === null).map((e) => e.guestName as string))];
     const notes = new Map(data.dayNotes.map((n) => [n.date, n]));
     const summaries = dates.map((d) => summarizeDay(d, weekEntries, settings));
-    const coverages = dates.map((d) => coverage(d, weekdayIndex(d), weekEntries, settings));
+    const specialOf = new Map(data.specialDays.map((s) => [s.date, s]));
+    const coverages = dates.map((d) => coverage(d, weekdayIndex(d), weekEntries, settings, specialOf.get(d)));
     const duties = dates.map((d) => {
       const auto = suggestDuty(d, weekEntries, rows, settings);
       const n = notes.get(d);
@@ -125,7 +128,7 @@ export function WeekView({ date }: { date: string | null }) {
       rows.map((emp) => [emp.id, dates.reduce((sum, d) => sum + entryHours(byEmp.get(`${emp.id}|${d}`) ?? NO_ENTRY, settings), 0)]),
     );
     const metrics = laborMetrics(meta?.revenueForecast ?? null, weekEntries, allEmployees, settings);
-    return { weekEntries, byEmp, byGuest, rows, guests, allGuestNames, notes, summaries, coverages, duties, warnings, warnMap, empHours, metrics };
+    return { weekEntries, byEmp, byGuest, rows, guests, allGuestNames, notes, specialOf, summaries, coverages, duties, warnings, warnMap, empHours, metrics };
   }, [data, dates, allEmployees, settings, meta]);
 
   const openCell = (d: string, employee: Employee | null, entry: Entry | undefined) => {
@@ -301,6 +304,7 @@ interface WeekViewData {
   rows: Employee[];
   guests: string[];
   notes: Map<string, DayNote>;
+  specialOf: Map<string, SpecialDay>;
   summaries: ReturnType<typeof summarizeDay>[];
   coverages: ReturnType<typeof coverage>[];
   duties: { early: string; late: string; earlyAuto: boolean; lateAuto: boolean }[];
@@ -319,16 +323,16 @@ interface SubProps {
   openNote: (date: string) => void;
 }
 
-function CoverageMini({ slots, min, fmt, gaps }: { slots: CoverageSlot[]; min: number; fmt: TimeFormat; gaps: { from: number; to: number; minCount: number }[] }) {
+function CoverageMini({ slots, fmt, gaps }: { slots: CoverageSlot[]; fmt: TimeFormat; gaps: CoverageGap[] }) {
   if (!slots.length) return <span className="muted">公休</span>;
-  const max = Math.max(min, ...slots.map((s) => s.count), 1);
+  const max = Math.max(...slots.map((s) => Math.max(s.count, s.need)), 1);
   const title = gaps.length
-    ? `人力不足：${gaps.map((g) => `${formatTime(g.from, fmt)}–${formatTime(g.to, fmt)}（${g.minCount} 人）`).join('、')}`
+    ? `人力不足：${gaps.map((g) => `${formatTime(g.from, fmt)}–${formatTime(g.to, fmt)}（${g.minCount} 人，需要 ${g.need} 人）`).join('、')}`
     : '每個時段人力都足夠';
   return (
     <div className="coverage-mini" title={title} aria-label={title}>
       {slots.map((s) => (
-        <span key={s.time} className={s.count < min ? 'low' : ''} style={{ height: `${Math.max(8, (s.count / max) * 100)}%` }} />
+        <span key={s.time} className={s.count < s.need ? 'low' : ''} style={{ height: `${Math.max(8, (s.count / max) * 100)}%` }} />
       ))}
     </div>
   );
@@ -360,6 +364,7 @@ function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote }: 
               <th key={d} className={`${isWeekend(d) ? 'weekend' : ''}${d === today ? ' today' : ''}`}>
                 <div className="th-day">{WEEKDAY_ZH[weekdayIndex(d)]}</div>
                 <div className="th-date">{shortDate(d)}</div>
+                <SpecialBadge sp={view.specialOf.get(d)} fmt={fmt} />
               </th>
             ))}
             <th className="total-col">工時</th>
@@ -467,7 +472,7 @@ function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote }: 
             <th className="sticky-col">人力分布</th>
             {view.coverages.map((c, i) => (
               <td key={dates[i]}>
-                <CoverageMini slots={c.slots} gaps={c.gaps} min={settings.minStaff} fmt={fmt} />
+                <CoverageMini slots={c.slots} gaps={c.gaps} fmt={fmt} />
               </td>
             ))}
             <td className="total-col" />
@@ -569,11 +574,19 @@ function PhoneWeek({
                 <span className="wd">{WEEKDAY_ZH[di]}</span>
                 <span className="dn">{Number(d.slice(8))}</span>
                 <span className="hc">{view.summaries[di].headcount}人</span>
+                {view.specialOf.get(d)?.minStaff ? <i className="special-dot" aria-label="特殊日" /> : null}
               </button>
             ))}
           </div>
 
           <section className="card day-card">
+            {view.specialOf.get(day) && (
+              <p className="day-special">
+                <SpecialBadge sp={view.specialOf.get(day)} fmt={fmt} />
+                {specialNeedText(view.specialOf.get(day)!, fmt)}
+                {view.specialOf.get(day)!.note && <small className="muted"> · {view.specialOf.get(day)!.note}</small>}
+              </p>
+            )}
             <div className="day-stats">
               <div>
                 <b>{summary.headcount}</b>
@@ -594,14 +607,14 @@ function PhoneWeek({
             </div>
             {cov.slots.length > 0 && (
               <div className="coverage-big">
-                <CoverageMini slots={cov.slots} gaps={cov.gaps} min={settings.minStaff} fmt={fmt} />
+                <CoverageMini slots={cov.slots} gaps={cov.gaps} fmt={fmt} />
                 <div className="coverage-axis">
                   <span>{formatTime(bh.open, fmt)}</span>
                   <span>{formatTime(bh.close, fmt)}</span>
                 </div>
                 {cov.gaps.length > 0 && (
                   <p className="gap-text">
-                    人力不足：{cov.gaps.map((g) => `${formatTime(g.from, fmt)}–${formatTime(g.to, fmt)}`).join('、')}
+                    人力不足：{cov.gaps.map((g) => `${formatTime(g.from, fmt)}–${formatTime(g.to, fmt)}（${g.minCount}/${g.need} 人）`).join('、')}
                   </p>
                 )}
               </div>

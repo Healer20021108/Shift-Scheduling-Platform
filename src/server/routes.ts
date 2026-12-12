@@ -48,6 +48,13 @@ const dateParam = (v: unknown, name = '日期'): string => {
   return v;
 };
 const isQuarterHour = (n: number) => Number.isInteger(n * 4);
+/** 一次設定的日期（date 或 dates），排序後回傳，最多 31 天 */
+const dateList = (b: Record<string, unknown>): string[] => {
+  const dates = Array.isArray(b.dates) ? [...new Set(b.dates.map((d: unknown) => dateParam(d)))] : [dateParam(b.date)];
+  if (!dates.length) throw new HttpError(400, '請選擇日期');
+  if (dates.length > 31) throw new HttpError(400, '一次最多設定 31 天');
+  return dates.sort();
+};
 const AVAILABILITY_KINDS: AvailabilityKind[] = ['any', 'none', 'window'];
 
 function parseDayAvailability(raw: unknown): DayAvailability {
@@ -251,12 +258,6 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): R
       minWeeklyHours: limit(body.minWeeklyHours, existing?.minWeeklyHours, '最低工時', 84),
       maxWeeklyHours: limit(body.maxWeeklyHours, existing?.maxWeeklyHours, '最高工時', 84),
       maxDaysPerWeek: limit(body.maxDaysPerWeek, existing?.maxDaysPerWeek, '每週最多天數', 7),
-      availability:
-        body.availability === undefined
-          ? (existing?.availability ?? null)
-          : Array.isArray(body.availability) && body.availability.length === 7
-            ? body.availability.map(parseDayAvailability)
-            : null,
     };
   };
 
@@ -288,7 +289,11 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): R
   r.get('/stores/:storeId/schedule', (req, res) => {
     const s = store(req);
     const { from, to } = range(req);
-    res.json({ entries: repo.listEntries(s.id, from, to), dayNotes: repo.listDayNotes(s.id, from, to) });
+    res.json({
+      entries: repo.listEntries(s.id, from, to),
+      dayNotes: repo.listDayNotes(s.id, from, to),
+      specialDays: repo.listSpecialDays(s.id, from, to),
+    });
   });
 
   r.put('/stores/:storeId/entries', (req, res) => {
@@ -392,21 +397,60 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): R
     res.json(repo.listAvailability(s.id, from, to));
   });
 
-  /** kind 為 default 時刪除當天設定，改回員工的固定可上班時間 */
+  /** 全天可以（kind 為 any 或 default）就刪掉當天的設定，沒設定的日子都當作全天可以 */
   r.put('/stores/:storeId/availability', (req, res) => {
     const s = store(req);
     const b = req.body ?? {};
     const emp = repo.getEmployee(intParam(b.employeeId, '員工'));
     if (!emp || emp.storeId !== s.id) throw new HttpError(400, '這位員工不屬於此門市');
-    const dates: string[] = Array.isArray(b.dates) ? b.dates.map((d: unknown) => dateParam(d)) : [dateParam(b.date)];
-    if (dates.length > 31) throw new HttpError(400, '一次最多設定 31 天');
+    const dates = dateList(b);
+    const av = b.kind === 'default' ? null : parseDayAvailability(b);
     repo.tx(() => {
       for (const date of dates) {
-        if (b.kind === 'default') repo.deleteAvailability(emp.id, date);
-        else repo.saveAvailability({ storeId: s.id, employeeId: emp.id, date, ...parseDayAvailability(b) });
+        if (!av || av.kind === 'any') repo.deleteAvailability(emp.id, date);
+        else repo.saveAvailability({ storeId: s.id, employeeId: emp.id, date, ...av });
       }
     });
-    res.json(repo.listAvailability(s.id, dates.reduce((a, d) => (d < a ? d : a)), dates.reduce((a, d) => (d > a ? d : a))));
+    res.json(repo.listAvailability(s.id, dates[0], dates[dates.length - 1]));
+  });
+
+  // ---------- 特殊日（過年過節、活動） ----------
+  /** 不給 to 就列出 from 之後的全部，給設定頁列出接下來的特殊日 */
+  r.get('/stores/:storeId/special-days', (req, res) => {
+    const s = store(req);
+    const from = dateParam(req.query.from, '起始日期');
+    const to = req.query.to === undefined ? '9999-12-31' : dateParam(req.query.to, '結束日期');
+    res.json(repo.listSpecialDays(s.id, from, to));
+  });
+
+  r.put('/stores/:storeId/special-days', (req, res) => {
+    const s = store(req);
+    const b = req.body ?? {};
+    const dates = dateList(b);
+    const name = str(b.name, 20);
+    if (!name) throw new HttpError(400, '請輸入名稱，例如「除夕」');
+    const from = optNum(b.from);
+    const to = optNum(b.to);
+    for (const t of [from, to]) {
+      if (t !== null && (t < 0 || t > 30 || !isQuarterHour(t))) throw new HttpError(400, '時段不正確');
+    }
+    if (from !== null && to !== null && to <= from) throw new HttpError(400, '時段的結束時間要晚於開始時間');
+    const minStaff = optNum(b.minStaff);
+    if (minStaff !== null && (!Number.isInteger(minStaff) || minStaff < 1 || minStaff > 50)) throw new HttpError(400, '人數應介於 1～50');
+    const note = str(b.note, 200);
+    repo.tx(() => {
+      for (const date of dates) repo.saveSpecialDay({ storeId: s.id, date, name, from, to, minStaff, note });
+    });
+    res.json(repo.listSpecialDays(s.id, dates[0], dates[dates.length - 1]));
+  });
+
+  r.delete('/stores/:storeId/special-days', (req, res) => {
+    const s = store(req);
+    const dates = dateList(req.body ?? {});
+    repo.tx(() => {
+      for (const date of dates) repo.deleteSpecialDay(s.id, date);
+    });
+    res.status(204).end();
   });
 
   // ---------- 自動排班 ----------
@@ -428,6 +472,7 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): R
       employees: repo.listEmployees(s.id, false),
       entries: repo.listEntries(s.id, addDays(weekStart, -7), addDays(weekStart, 7)),
       availability: repo.listAvailability(s.id, weekStart, addDays(weekStart, 6)),
+      specialDays: repo.listSpecialDays(s.id, weekStart, addDays(weekStart, 6)),
       mode,
       seed,
       timeLimitMs: 1500,
