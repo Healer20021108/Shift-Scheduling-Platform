@@ -7,6 +7,7 @@ import type { Store, StoreSettings } from '../../shared/types';
 import { api } from '../api';
 import { useApp } from '../context';
 import { Icon, Segmented, TimeSelect } from '../components/ui';
+import { preparePairs, type PairDrafts } from '../components/employeePairs';
 import { AutoRulesEditor } from '../components/AutoRulesEditor';
 import { SpecialDaysCard } from '../components/specialDays';
 import { LocalDataCard } from '@local';
@@ -21,6 +22,7 @@ export function SettingsView() {
   const { store, stores, canEdit, authRequired, run, replaceStore, reloadStores, selectStore, timeFormat, setTimeFormat, logout, allEmployees, employees, notify } = useApp();
   const [name, setName] = useState(store!.name);
   const [s, setS] = useState<StoreSettings>(store!.settings);
+  const [pairDrafts, setPairDrafts] = useState<PairDrafts>({});
   const [tagsText, setTagsText] = useState(store!.settings.tags.join('\n'));
   const [posText, setPosText] = useState(store!.settings.positions.join('\n'));
   const [skillText, setSkillText] = useState(store!.settings.skills.join('\n'));
@@ -28,6 +30,7 @@ export function SettingsView() {
   useEffect(() => {
     setName(store!.name);
     setS(store!.settings);
+    setPairDrafts({});
     setTagsText(store!.settings.tags.join('\n'));
     setPosText(store!.settings.positions.join('\n'));
     setSkillText(store!.settings.skills.join('\n'));
@@ -38,9 +41,11 @@ export function SettingsView() {
     <SettingNumber value={s[k]} onChange={(v) => set(k, v)} integer={k === 'minStaff' || k === 'ftMonthlyOffDays'} />
   );
 
-  const settings = { ...s, tags: lines(tagsText), positions: lines(posText), skills: lines(skillText) };
-  const error = settingsError(settings);
-  const dirty = name !== store!.name || JSON.stringify(settings) !== JSON.stringify(store!.settings);
+  const pairs = preparePairs(s.auto, pairDrafts);
+  const settings = { ...s, auto: pairs.auto, tags: lines(tagsText), positions: lines(posText), skills: lines(skillText) };
+  const pairError = Object.values(pairs.errors)[0];
+  const error = settingsError(settings) ?? pairError;
+  const dirty = !!pairError || name !== store!.name || JSON.stringify(settings) !== JSON.stringify(store!.settings);
   const [saving, setSaving] = useState(false);
 
   function copyHours(source: number, end: number) {
@@ -260,7 +265,16 @@ export function SettingsView() {
       <h2 className="settings-group" id="auto-rules">
         自動排班規則
       </h2>
-      <AutoRulesEditor rules={s.auto} onChange={(auto) => set('auto', auto)} skills={settings.skills} closed={s.businessHours.map((h) => h.closed)} employees={allEmployees} fmt={timeFormat} />
+      <AutoRulesEditor
+        rules={s.auto}
+        onChange={(auto) => set('auto', auto)}
+        pairs={pairs}
+        onDraftChange={(key, value) => setPairDrafts((current) => ({ ...current, [key]: value }))}
+        skills={settings.skills}
+        closed={s.businessHours.map((h) => h.closed)}
+        employees={allEmployees}
+        fmt={timeFormat}
+      />
       {!error && <DemandSummary settings={settings} employees={employees} fmt={timeFormat} />}
       </fieldset>
 

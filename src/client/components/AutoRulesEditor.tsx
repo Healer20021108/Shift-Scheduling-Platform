@@ -1,7 +1,7 @@
-import { useState } from 'react';
 import { WEEKDAY_ZH } from '../../shared/dates';
 import type { TimeFormat } from '../../shared/time';
 import type { AutoRules, Employee, EmployeePair } from '../../shared/types';
+import { pairFields, samePair, type PairKind, type preparePairs } from './employeePairs';
 import { SettingNumber } from './SettingNumber';
 import { Icon, TimeSelect } from './ui';
 
@@ -11,6 +11,8 @@ const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 export function AutoRulesEditor({
   rules,
   onChange,
+  pairs,
+  onDraftChange,
   skills,
   closed,
   employees,
@@ -18,6 +20,8 @@ export function AutoRulesEditor({
 }: {
   rules: AutoRules;
   onChange: (r: AutoRules) => void;
+  pairs: ReturnType<typeof preparePairs>;
+  onDraftChange: (key: PairKind, value: Partial<EmployeePair>) => void;
   skills: string[];
   closed: boolean[];
   employees: Employee[];
@@ -60,6 +64,7 @@ export function AutoRulesEditor({
     </div>
   );
 
+  const active = employees.filter((e) => e.active);
   const nameOf = (id: number) => {
     const e = employees.find((x) => x.id === id);
     return e ? (e.nameEn || e.nameZh) + (e.active ? '' : '（已停用）') : '（已刪除）';
@@ -190,81 +195,58 @@ export function AutoRulesEditor({
 
       <section className="card">
         <h2>員工搭配</h2>
-        <PairList
-          title="不能排在一起"
-          hint="同一天的上班時間不會重疊。"
-          pairs={rules.conflicts}
-          onChange={(v) => set('conflicts', v)}
-          employees={employees.filter((e) => e.active)}
-          nameOf={nameOf}
-          verb="不排在同一時段"
-          clash={{ pairs: rules.together, message: '這兩人已設定「要一起上班」' }}
-        />
-        <PairList
-          title="要一起上班"
-          hint="同一天上班，而且上班時間重疊（時數少的人整個班都在另一人的班內），例如帶新人、一起通勤。"
-          pairs={rules.together}
-          onChange={(v) => set('together', v)}
-          employees={employees.filter((e) => e.active)}
-          nameOf={nameOf}
-          verb="一起上班"
-          clash={{ pairs: rules.conflicts, message: '這兩人已設定「不能排在一起」' }}
-        />
-        <PairList
-          title="要一起休假"
-          hint="休假日對齊：上班天數多的人休假那天，另一人也休。上班時段不限。"
-          pairs={rules.offTogether}
-          onChange={(v) => set('offTogether', v)}
-          employees={employees.filter((e) => e.active)}
-          nameOf={nameOf}
-          verb="一起休假"
-        />
+        <p className="hint">
+          選好兩位員工就能直接按「儲存設定」。同一條規則有多組時，按「再加一組」可保留這組並繼續選人，最後一起儲存。
+        </p>
+        {pairFields.map(({ key, ...field }) => (
+          <PairList
+            key={key}
+            {...field}
+            pairs={rules[key]}
+            employees={active}
+            nameOf={nameOf}
+            draft={pairs.drafts[key] ?? {}}
+            error={pairs.errors[key]}
+            onDraftChange={(draft) => onDraftChange(key, draft)}
+            onRemove={(i) => set(key, rules[key].filter((_, j) => j !== i))}
+            onNext={() => {
+              set(key, pairs.auto[key]);
+              onDraftChange(key, {});
+            }}
+          />
+        ))}
         <p className="hint">「不能排在一起」一定會遵守；「一起上班」「一起休假」會盡量做到，做不到時會在預覽列出。</p>
       </section>
     </>
   );
 }
 
-const samePair = (p: EmployeePair, a: number, b: number) => (p.a === a && p.b === b) || (p.a === b && p.b === a);
-
 function PairList({
-  title,
-  hint,
-  pairs,
-  onChange,
-  employees,
-  nameOf,
-  verb,
-  clash,
+  title, hint, pairs, employees, nameOf, verb, draft, error, onDraftChange, onRemove, onNext,
 }: {
   title: string;
   hint: string;
   pairs: EmployeePair[];
-  onChange: (v: EmployeePair[]) => void;
   employees: Employee[];
   nameOf: (id: number) => string;
   verb: string;
-  clash?: { pairs: EmployeePair[]; message: string };
+  draft: Partial<EmployeePair>;
+  error?: string;
+  onDraftChange: (value: Partial<EmployeePair>) => void;
+  onRemove: (index: number) => void;
+  onNext: () => void;
 }) {
-  const [a, setA] = useState<number | ''>('');
-  const [b, setB] = useState<number | ''>('');
-  const [error, setError] = useState('');
+  const { a, b } = draft;
+  const duplicate = pairs.findIndex((pair) => samePair(pair, draft));
+  const remove = (index: number) => {
+    if (index === duplicate) onDraftChange({});
+    onRemove(index);
+  };
   const option = (e: Employee) => (
     <option key={e.id} value={e.id}>
       {e.nameEn || e.nameZh}
     </option>
   );
-  const add = () => {
-    if (a === '' || b === '' || a === b) return;
-    if (clash?.pairs.some((p) => samePair(p, a, b))) {
-      setError(clash.message);
-      return;
-    }
-    if (!pairs.some((p) => samePair(p, a, b))) onChange([...pairs, { a, b }]);
-    setA('');
-    setB('');
-    setError('');
-  };
   return (
     <div className="pair-block">
       <h3>{title}</h3>
@@ -276,7 +258,7 @@ function PairList({
               <span>
                 <b>{nameOf(c.a)}</b> 和 <b>{nameOf(c.b)}</b> {verb}
               </span>
-              <button type="button" className="icon-btn" aria-label="刪除" onClick={() => onChange(pairs.filter((_, j) => j !== i))}>
+              <button type="button" className="icon-btn" aria-label="刪除" onClick={() => remove(i)}>
                 <Icon name="close" />
               </button>
             </li>
@@ -284,20 +266,25 @@ function PairList({
         </ul>
       )}
       <div className="conflict-add">
-        <select value={a} onChange={(e) => (setA(e.target.value ? Number(e.target.value) : ''), setError(''))} aria-label={`${title}：員工 A`}>
+        <select value={a ?? ''} onChange={(e) => onDraftChange({ a: Number(e.target.value) || undefined, b })} aria-label={`${title}：員工 A`}>
           <option value="">選擇員工</option>
-          {employees.map(option)}
+          {employees.filter((e) => e.id !== b).map(option)}
         </select>
         <span>和</span>
-        <select value={b} onChange={(e) => (setB(e.target.value ? Number(e.target.value) : ''), setError(''))} aria-label={`${title}：員工 B`}>
+        <select value={b ?? ''} onChange={(e) => onDraftChange({ a, b: Number(e.target.value) || undefined })} aria-label={`${title}：員工 B`}>
           <option value="">選擇員工</option>
           {employees.filter((e) => e.id !== a).map(option)}
         </select>
-        <button type="button" className="btn small" disabled={a === '' || b === '' || a === b} onClick={add}>
-          <Icon name="plus" size={16} /> 加入
+        <button type="button" className="btn small" disabled={!a || !b || !!error} onClick={onNext}>
+          <Icon name="plus" size={16} /> 再加一組
         </button>
+        {(a || b) && <button type="button" className="btn small" onClick={() => onDraftChange({})}>清除選擇</button>}
       </div>
-      {error && <p className="error-text">{error}</p>}
+      {error ? <p className="error-text">{error}</p> : a && b ? (
+        <p className="hint" role="status">
+          {duplicate >= 0 ? '這組已在清單中，儲存時不會重複加入。' : '按「儲存設定」就會一併儲存這組搭配。'}
+        </p>
+      ) : null}
     </div>
   );
 }

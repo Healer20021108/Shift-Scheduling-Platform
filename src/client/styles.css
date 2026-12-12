@@ -2402,7 +2402,24 @@ td.pv-kept,
 }
 .conflict-add select {
   width: auto;
+  max-width: 100%;
   min-width: 140px;
+}
+.conflict-list li > span {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 540px) {
+  .conflict-add {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+  .conflict-add select {
+    min-width: 0;
+    width: 100%;
+  }
+  .conflict-add button + button {
+    grid-column: 3;
+  }
 }
 
 @media (max-width: 719px) {
