@@ -4,6 +4,7 @@ import type { Store, StoreSettings } from '../../shared/types';
 import { api } from '../api';
 import { useApp } from '../context';
 import { Icon, Segmented, TimeSelect } from '../components/ui';
+import { AutoRulesEditor } from '../components/AutoRulesEditor';
 
 const lines = (s: string) =>
   s
@@ -12,17 +13,19 @@ const lines = (s: string) =>
     .filter(Boolean);
 
 export function SettingsView() {
-  const { store, stores, canEdit, authRequired, run, replaceStore, reloadStores, selectStore, timeFormat, setTimeFormat, logout } = useApp();
+  const { store, stores, canEdit, authRequired, run, replaceStore, reloadStores, selectStore, timeFormat, setTimeFormat, logout, employees } = useApp();
   const [name, setName] = useState(store!.name);
   const [s, setS] = useState<StoreSettings>(store!.settings);
   const [tagsText, setTagsText] = useState(store!.settings.tags.join('\n'));
   const [posText, setPosText] = useState(store!.settings.positions.join('\n'));
+  const [skillText, setSkillText] = useState(store!.settings.skills.join('\n'));
 
   useEffect(() => {
     setName(store!.name);
     setS(store!.settings);
     setTagsText(store!.settings.tags.join('\n'));
     setPosText(store!.settings.positions.join('\n'));
+    setSkillText(store!.settings.skills.join('\n'));
   }, [store]);
 
   const set = <K extends keyof StoreSettings>(k: K, v: StoreSettings[K]) => setS({ ...s, [k]: v });
@@ -31,7 +34,7 @@ export function SettingsView() {
   );
 
   async function save() {
-    const next: Store = { ...store!, name: name.trim() || store!.name, settings: { ...s, tags: lines(tagsText), positions: lines(posText) } };
+    const next: Store = { ...store!, name: name.trim() || store!.name, settings: { ...s, tags: lines(tagsText), positions: lines(posText), skills: lines(skillText) } };
     const saved = await run(() => api.updateStore(next), '設定已儲存');
     if (saved) replaceStore(saved);
   }
@@ -204,7 +207,7 @@ export function SettingsView() {
         )}
       </section>
 
-      <section className="card two-col">
+      <section className="card three-col">
         <label className="field">
           <span>班別標記（一行一個）</span>
           <textarea rows={6} value={tagsText} onChange={(e) => setTagsText(e.target.value)} disabled={!canEdit} />
@@ -213,7 +216,16 @@ export function SettingsView() {
           <span>職級（一行一個，越上面越資深）</span>
           <textarea rows={6} value={posText} onChange={(e) => setPosText(e.target.value)} disabled={!canEdit} />
         </label>
+        <label className="field">
+          <span>能力項目（一行一個，例如 值班、清帳）</span>
+          <textarea rows={6} value={skillText} onChange={(e) => setSkillText(e.target.value)} disabled={!canEdit} />
+        </label>
       </section>
+
+      <h2 className="settings-group" id="auto-rules">
+        自動排班規則
+      </h2>
+      <AutoRulesEditor rules={s.auto} onChange={(auto) => set('auto', auto)} skills={lines(skillText)} employees={employees} fmt={timeFormat} />
       </fieldset>
 
       <section className="card">

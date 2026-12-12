@@ -18,12 +18,14 @@ export const useIsPhone = () => useMediaQuery('(max-width: 719px)');
 export type Route =
   | { view: 'week'; date: string | null }
   | { view: 'month'; month: string | null }
+  | { view: 'auto'; date: string | null }
   | { view: 'employees' }
   | { view: 'settings' };
 
 function parseHash(hash: string): Route {
   const [view, arg] = hash.replace(/^#\/?/, '').split('/');
   if (view === 'month') return { view: 'month', month: arg || null };
+  if (view === 'auto') return { view: 'auto', date: arg || null };
   if (view === 'employees') return { view: 'employees' };
   if (view === 'settings') return { view: 'settings' };
   return { view: 'week', date: arg || null };

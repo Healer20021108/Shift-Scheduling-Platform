@@ -42,6 +42,68 @@ export interface StoreSettings {
   ftMonthlyOffDays: number;
   /** 每個時段最少人力，低於此數會提醒 */
   minStaff: number;
+  /** 能力項目，例如 值班、清帳 */
+  skills: string[];
+  /** 自動排班規則 */
+  auto: AutoRules;
+}
+
+/** 某時段需要較多人力，例如平日午餐 11:30–14:00 至少 3 人 */
+export interface PeakRule {
+  /** 0 = 星期一 … 6 = 星期日 */
+  days: number[];
+  from: number;
+  to: number;
+  min: number;
+}
+
+/** 不能排在同一時段的兩個人（員工 id） */
+export interface ConflictPair {
+  a: number;
+  b: number;
+}
+
+export interface AutoRules {
+  /** 開店前幾小時要到店準備 */
+  openPrep: number;
+  /** 打烊後還要留幾小時收店 */
+  closeAfter: number;
+  /** 星期一～日，開店需要幾個人 */
+  openCount: number[];
+  /** 星期一～日，收店需要幾個人 */
+  closeCount: number[];
+  /** 開店人員中至少一位要具備的能力（空字串 = 不限） */
+  openSkill: string;
+  /** 收店人員中至少一位要具備的能力 */
+  closeSkill: string;
+  /** 營業時間內每個時段都要有一位具備此能力的人（例如值班） */
+  leadSkill: string;
+  peaks: PeakRule[];
+  /** 單一班最短 / 最長的班長（含休息） */
+  minShiftHours: number;
+  maxShiftHours: number;
+  /** 每週最多上班天數（可在員工個別設定） */
+  maxDaysPerWeek: number;
+  ftMinHours: number;
+  ftMaxHours: number;
+  ptMaxHours: number;
+  conflicts: ConflictPair[];
+}
+
+/** any = 全天可以；none = 不能上班；window = 只能在 from～to 之間（null 代表不限） */
+export type AvailabilityKind = 'any' | 'none' | 'window';
+
+export interface DayAvailability {
+  kind: AvailabilityKind;
+  from: number | null;
+  to: number | null;
+}
+
+/** 某一天的可上班時間（覆蓋員工的固定設定） */
+export interface Availability extends DayAvailability {
+  storeId: number;
+  employeeId: number;
+  date: string;
 }
 
 export interface Store {
@@ -64,6 +126,16 @@ export interface Employee {
   hourlyWage: number | null;
   active: boolean;
   sortOrder: number;
+  /** 具備的能力，例如 值班、清帳 */
+  skills: string[];
+  canOpen: boolean;
+  canClose: boolean;
+  /** null 代表使用門市預設（正職 / 兼職） */
+  minWeeklyHours: number | null;
+  maxWeeklyHours: number | null;
+  maxDaysPerWeek: number | null;
+  /** 固定每週可上班時間（星期一～日），null 代表全天都可以 */
+  availability: DayAvailability[] | null;
 }
 
 export interface Entry {
@@ -138,8 +210,32 @@ export function defaultSettings(): StoreSettings {
     ftMonthlyHours: 176,
     ftMonthlyOffDays: 9,
     minStaff: 2,
+    skills: ['值班', '清帳', '訂貨'],
+    auto: defaultAutoRules(),
   };
 }
+
+export function defaultAutoRules(): AutoRules {
+  return {
+    openPrep: 1,
+    closeAfter: 1,
+    openCount: [2, 2, 2, 2, 2, 2, 2],
+    closeCount: [2, 2, 2, 2, 2, 2, 2],
+    openSkill: '',
+    closeSkill: '',
+    leadSkill: '',
+    peaks: [{ days: [0, 1, 2, 3, 4, 5, 6], from: 11.5, to: 14, min: 3 }],
+    minShiftHours: 4,
+    maxShiftHours: 8.5,
+    maxDaysPerWeek: 5,
+    ftMinHours: 40,
+    ftMaxHours: 48,
+    ptMaxHours: 40,
+    conflicts: [],
+  };
+}
+
+export const ALL_DAY: DayAvailability = { kind: 'any', from: null, to: null };
 
 /** 補齊舊資料缺少的設定欄位 */
 export function normalizeSettings(raw: Partial<StoreSettings> | null | undefined): StoreSettings {
@@ -149,5 +245,12 @@ export function normalizeSettings(raw: Partial<StoreSettings> | null | undefined
   if (!Array.isArray(s.templates)) s.templates = d.templates;
   if (!Array.isArray(s.tags)) s.tags = d.tags;
   if (!Array.isArray(s.positions)) s.positions = d.positions;
+  if (!Array.isArray(s.skills)) s.skills = d.skills;
+  const a = { ...d.auto, ...((raw?.auto as Partial<AutoRules> | undefined) ?? {}) };
+  if (!Array.isArray(a.openCount) || a.openCount.length !== 7) a.openCount = d.auto.openCount;
+  if (!Array.isArray(a.closeCount) || a.closeCount.length !== 7) a.closeCount = d.auto.closeCount;
+  if (!Array.isArray(a.peaks)) a.peaks = d.auto.peaks;
+  if (!Array.isArray(a.conflicts)) a.conflicts = [];
+  s.auto = a;
   return s;
 }

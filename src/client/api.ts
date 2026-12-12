@@ -1,4 +1,19 @@
-import type { DayNote, Employee, Entry, EntryInput, MonthMeta, ScheduleData, Store, StoreSettings, WeekMeta } from '../shared/types';
+import type { AutoScheduleResult, ProposedShift } from '../shared/autoschedule';
+import type {
+  Availability,
+  AvailabilityKind,
+  DayNote,
+  Employee,
+  Entry,
+  EntryInput,
+  MonthMeta,
+  ScheduleData,
+  Store,
+  StoreSettings,
+  WeekMeta,
+} from '../shared/types';
+
+export type AutoPreview = AutoScheduleResult & { seed: number; mode: 'keep' | 'replace'; weekStart: string };
 
 const TOKEN_KEY = 'shift.token';
 
@@ -66,6 +81,21 @@ export const api = {
 
   week: (storeId: number, weekStart: string) => request<WeekMeta>('GET', `/stores/${storeId}/weeks/${weekStart}`),
   saveWeek: (m: WeekMeta) => request<WeekMeta>('PUT', `/stores/${m.storeId}/weeks/${m.weekStart}`, m),
+  availability: (storeId: number, from: string, to: string) =>
+    request<Availability[]>('GET', `/stores/${storeId}/availability?from=${from}&to=${to}`),
+  saveAvailability: (
+    storeId: number,
+    body: { employeeId: number; dates: string[]; kind: AvailabilityKind | 'default'; from?: number | null; to?: number | null },
+  ) => request<Availability[]>('PUT', `/stores/${storeId}/availability`, body),
+  autoSchedule: (storeId: number, weekStart: string, mode: 'keep' | 'replace', seed?: number) =>
+    request<AutoPreview>('POST', `/stores/${storeId}/auto-schedule`, { weekStart, mode, seed }),
+  applyAutoSchedule: (storeId: number, weekStart: string, shifts: ProposedShift[], replacedIds: number[]) =>
+    request<{ created: number; skipped: number; removed: number }>('POST', `/stores/${storeId}/auto-schedule/apply`, {
+      weekStart,
+      shifts,
+      replacedIds,
+    }),
+
   month: (storeId: number, month: string) => request<MonthMeta>('GET', `/stores/${storeId}/months/${month}`),
   saveMonth: (m: MonthMeta) => request<MonthMeta>('PUT', `/stores/${m.storeId}/months/${m.month}`, m),
 };

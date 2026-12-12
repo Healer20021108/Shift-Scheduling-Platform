@@ -3,6 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
   normalizeSettings,
+  type Availability,
+  type DayAvailability,
   type DayNote,
   type Employee,
   type Entry,
@@ -67,6 +69,16 @@ CREATE TABLE IF NOT EXISTS week_meta (
   remarks TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (store_id, week_start)
 );
+CREATE TABLE IF NOT EXISTS availability (
+  store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  date TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  from_time REAL,
+  to_time REAL,
+  PRIMARY KEY (employee_id, date)
+);
+CREATE INDEX IF NOT EXISTS availability_store_date ON availability(store_id, date);
 CREATE TABLE IF NOT EXISTS month_meta (
   store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
   month TEXT NOT NULL,
@@ -76,7 +88,28 @@ CREATE TABLE IF NOT EXISTS month_meta (
 );
 `;
 
+/** 舊版資料庫缺少的欄位，啟動時自動補上 */
+const EMPLOYEE_COLUMNS: [string, string][] = [
+  ['skills', "TEXT NOT NULL DEFAULT '[]'"],
+  ['can_open', 'INTEGER NOT NULL DEFAULT 1'],
+  ['can_close', 'INTEGER NOT NULL DEFAULT 1'],
+  ['min_weekly_hours', 'REAL'],
+  ['max_weekly_hours', 'REAL'],
+  ['max_days_per_week', 'INTEGER'],
+  ['availability', 'TEXT'],
+];
+
 type Row = Record<string, unknown>;
+
+const parseJson = <T,>(v: unknown, fallback: T): T => {
+  if (typeof v !== 'string' || !v) return fallback;
+  try {
+    return JSON.parse(v) as T;
+  } catch {
+    return fallback;
+  }
+};
+const optNumber = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
 const toStore = (r: Row): Store => ({
   id: Number(r.id),
@@ -96,6 +129,22 @@ const toEmployee = (r: Row): Employee => ({
   hourlyWage: r.hourly_wage === null ? null : Number(r.hourly_wage),
   active: Number(r.active) === 1,
   sortOrder: Number(r.sort_order),
+  skills: parseJson<string[]>(r.skills, []),
+  canOpen: Number(r.can_open) !== 0,
+  canClose: Number(r.can_close) !== 0,
+  minWeeklyHours: optNumber(r.min_weekly_hours),
+  maxWeeklyHours: optNumber(r.max_weekly_hours),
+  maxDaysPerWeek: optNumber(r.max_days_per_week),
+  availability: parseJson<DayAvailability[] | null>(r.availability, null),
+});
+
+const toAvailability = (r: Row): Availability => ({
+  storeId: Number(r.store_id),
+  employeeId: Number(r.employee_id),
+  date: String(r.date),
+  kind: r.kind as Availability['kind'],
+  from: optNumber(r.from_time),
+  to: optNumber(r.to_time),
 });
 
 const toEntry = (r: Row): Entry => ({
@@ -132,6 +181,10 @@ export function openDatabase(path: string): DatabaseSync {
   db.exec('PRAGMA foreign_keys = ON;');
   if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
+  const existing = new Set((db.prepare('PRAGMA table_info(employees)').all() as Row[]).map((r) => String(r.name)));
+  for (const [name, type] of EMPLOYEE_COLUMNS) {
+    if (!existing.has(name)) db.exec(`ALTER TABLE employees ADD COLUMN ${name} ${type}`);
+  }
   return db;
 }
 
@@ -207,19 +260,31 @@ export function createRepo(db: DatabaseSync) {
         hourly_wage: e.hourlyWage,
         active: e.active ? 1 : 0,
         sort_order: e.sortOrder,
+        skills: JSON.stringify(e.skills),
+        can_open: e.canOpen ? 1 : 0,
+        can_close: e.canClose ? 1 : 0,
+        min_weekly_hours: e.minWeeklyHours,
+        max_weekly_hours: e.maxWeeklyHours,
+        max_days_per_week: e.maxDaysPerWeek,
+        availability: e.availability ? JSON.stringify(e.availability) : null,
       };
       if (e.id) {
         db.prepare(
           `UPDATE employees SET store_id = $store_id, code = $code, name_zh = $name_zh, name_en = $name_en,
            hire_date = $hire_date, position = $position, employment_type = $employment_type,
-           hourly_wage = $hourly_wage, active = $active, sort_order = $sort_order WHERE id = $id`,
+           hourly_wage = $hourly_wage, active = $active, sort_order = $sort_order, skills = $skills,
+           can_open = $can_open, can_close = $can_close, min_weekly_hours = $min_weekly_hours,
+           max_weekly_hours = $max_weekly_hours, max_days_per_week = $max_days_per_week,
+           availability = $availability WHERE id = $id`,
         ).run({ ...p, id: e.id });
         return repo.getEmployee(e.id) as Employee;
       }
       const res = db
         .prepare(
-          `INSERT INTO employees (store_id, code, name_zh, name_en, hire_date, position, employment_type, hourly_wage, active, sort_order)
-           VALUES ($store_id, $code, $name_zh, $name_en, $hire_date, $position, $employment_type, $hourly_wage, $active, $sort_order)`,
+          `INSERT INTO employees (store_id, code, name_zh, name_en, hire_date, position, employment_type, hourly_wage, active,
+             sort_order, skills, can_open, can_close, min_weekly_hours, max_weekly_hours, max_days_per_week, availability)
+           VALUES ($store_id, $code, $name_zh, $name_en, $hire_date, $position, $employment_type, $hourly_wage, $active,
+             $sort_order, $skills, $can_open, $can_close, $min_weekly_hours, $max_weekly_hours, $max_days_per_week, $availability)`,
         )
         .run(p);
       return repo.getEmployee(Number(res.lastInsertRowid)) as Employee;
@@ -277,6 +342,24 @@ export function createRepo(db: DatabaseSync) {
     },
     deleteEntries(storeId: number, from: string, to: string): void {
       db.prepare('DELETE FROM entries WHERE store_id = ? AND date BETWEEN ? AND ?').run(storeId, from, to);
+    },
+
+    // ---------- 可上班時間 ----------
+    listAvailability(storeId: number, from: string, to: string): Availability[] {
+      return (
+        db.prepare('SELECT * FROM availability WHERE store_id = ? AND date BETWEEN ? AND ? ORDER BY date').all(storeId, from, to) as Row[]
+      ).map(toAvailability);
+    },
+    saveAvailability(a: Availability): Availability {
+      db.prepare(
+        `INSERT INTO availability (store_id, employee_id, date, kind, from_time, to_time) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (employee_id, date) DO UPDATE SET store_id = excluded.store_id, kind = excluded.kind,
+           from_time = excluded.from_time, to_time = excluded.to_time`,
+      ).run(a.storeId, a.employeeId, a.date, a.kind, a.from, a.to);
+      return a;
+    },
+    deleteAvailability(employeeId: number, date: string): void {
+      db.prepare('DELETE FROM availability WHERE employee_id = ? AND date = ?').run(employeeId, date);
     },
 
     // ---------- 每日備註 ----------

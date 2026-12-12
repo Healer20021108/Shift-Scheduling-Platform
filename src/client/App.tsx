@@ -6,10 +6,12 @@ import { WeekView } from './views/WeekView';
 import { MonthView } from './views/MonthView';
 import { EmployeesView } from './views/EmployeesView';
 import { SettingsView } from './views/SettingsView';
+import { AutoView } from './views/AutoView';
 
 const NAV: { view: Route['view']; href: string; label: string; icon: string }[] = [
   { view: 'week', href: '#/week', label: '週班表', icon: 'week' },
   { view: 'month', href: '#/month', label: '月班表', icon: 'month' },
+  { view: 'auto', href: '#/auto', label: '自動排班', icon: 'spark' },
   { view: 'employees', href: '#/employees', label: '員工', icon: 'users' },
   { view: 'settings', href: '#/settings', label: '設定', icon: 'settings' },
 ];
@@ -79,6 +81,7 @@ export function App() {
       <main key={store.id}>
         {route.view === 'week' && <WeekView date={route.date} />}
         {route.view === 'month' && <MonthView month={route.month} />}
+        {route.view === 'auto' && <AutoView date={route.date} />}
         {route.view === 'employees' && <EmployeesView />}
         {route.view === 'settings' && <SettingsView />}
       </main>

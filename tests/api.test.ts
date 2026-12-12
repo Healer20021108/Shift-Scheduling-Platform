@@ -78,4 +78,36 @@ describe('API', () => {
     const res = await call('PUT', '/stores/1', { name: store.name, settings: { ...store.settings, businessHours: hours } }, token);
     expect(res.status).toBe(400);
   });
+
+  it('可上班時間：設定、改回固定設定', async () => {
+    const emp = (await call('POST', '/stores/1/employees', { nameZh: '乙', availability: Array(7).fill({ kind: 'window', from: 17, to: null }) }, token)).data;
+    expect(emp.availability[0]).toEqual({ kind: 'window', from: 17, to: null });
+    const bad = await call('PUT', '/stores/1/availability', { employeeId: emp.id, date: '2026-12-28', kind: 'window', from: 18, to: 10 }, token);
+    expect(bad.status).toBe(400);
+    await call('PUT', '/stores/1/availability', { employeeId: emp.id, dates: ['2026-12-28', '2026-12-29'], kind: 'none' }, token);
+    let list = (await call('GET', '/stores/1/availability?from=2026-12-28&to=2027-01-03')).data;
+    expect(list.filter((a: { employeeId: number }) => a.employeeId === emp.id)).toHaveLength(2);
+    await call('PUT', '/stores/1/availability', { employeeId: emp.id, date: '2026-12-28', kind: 'default' }, token);
+    list = (await call('GET', '/stores/1/availability?from=2026-12-28&to=2027-01-03')).data;
+    expect(list.filter((a: { employeeId: number }) => a.employeeId === emp.id)).toHaveLength(1);
+  });
+
+  it('自動排班：產生建議、套用', async () => {
+    for (const n of ['丙', '丁', '戊', '己', '庚']) await call('POST', '/stores/1/employees', { nameZh: n }, token);
+    const gen = await call('POST', '/stores/1/auto-schedule', { weekStart: '2027-01-04', mode: 'keep', seed: 3 }, token);
+    expect(gen.status).toBe(200);
+    expect(gen.data.shifts.length).toBeGreaterThan(10);
+    expect(gen.data.seed).toBe(3);
+    const applied = await call('POST', '/stores/1/auto-schedule/apply', { weekStart: '2027-01-04', shifts: gen.data.shifts, replacedIds: [] }, token);
+    expect(applied.data.created).toBe(gen.data.shifts.length);
+    const again = await call('POST', '/stores/1/auto-schedule/apply', { weekStart: '2027-01-04', shifts: gen.data.shifts, replacedIds: [] }, token);
+    expect(again.data).toEqual({ created: 0, skipped: gen.data.shifts.length, removed: 0 });
+
+    // 重排：舊的一般班會被取代
+    const re = await call('POST', '/stores/1/auto-schedule', { weekStart: '2027-01-04', mode: 'replace', seed: 4 }, token);
+    expect(re.data.replacedIds.length).toBe(gen.data.shifts.length);
+    const applied2 = await call('POST', '/stores/1/auto-schedule/apply', { weekStart: '2027-01-04', shifts: re.data.shifts, replacedIds: re.data.replacedIds }, token);
+    expect(applied2.data).toMatchObject({ created: re.data.shifts.length, removed: gen.data.shifts.length });
+    expect((await call('POST', '/stores/1/auto-schedule', { weekStart: '2027-01-05' }, token)).status).toBe(400);
+  });
 });

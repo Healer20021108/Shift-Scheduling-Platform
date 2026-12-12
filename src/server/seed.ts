@@ -1,5 +1,5 @@
 import { addDays, startOfWeek, todayLocal } from '../shared/dates';
-import { defaultSettings, type EntryInput } from '../shared/types';
+import { defaultSettings, type DayAvailability, type Employee, type EntryInput } from '../shared/types';
 import type { Repo } from './db';
 
 /** 示範資料：人名皆為虛構。 */
@@ -15,6 +15,24 @@ const DEMO_EMPLOYEES = [
   { code: '10000009', hireDate: '2026-10-01', position: 'PT時薪人員', nameZh: '謝欣怡', nameEn: 'Cindy', employmentType: 'PT', hourlyWage: 196 },
   { code: '10000010', hireDate: '2026-11-23', position: 'PT時薪人員', nameZh: '劉冠宇', nameEn: 'Kevin', employmentType: 'PT', hourlyWage: 196 },
 ] as const;
+
+const evenings: DayAvailability[] = [0, 1, 2, 3, 4, 5, 6].map((d) => (d < 5 ? { kind: 'window', from: 17, to: null } : { kind: 'any', from: null, to: null }));
+const mornings: DayAvailability[] = [0, 1, 2, 3, 4, 5, 6].map(() => ({ kind: 'window', from: null, to: 17 }));
+const noTueWed: DayAvailability[] = [0, 1, 2, 3, 4, 5, 6].map((d) => (d === 1 || d === 2 ? { kind: 'none', from: null, to: null } : { kind: 'any', from: null, to: null }));
+
+/** 示範用的自動排班設定（依序對應 DEMO_EMPLOYEES） */
+const DEMO_AUTO: Partial<Employee>[] = [
+  { skills: ['值班', '清帳', '訂貨'] },
+  { skills: ['值班', '清帳'] },
+  { skills: ['值班', '清帳'], minWeeklyHours: 20 },
+  { skills: ['值班'], maxWeeklyHours: 24 },
+  { skills: ['清帳'] },
+  { skills: ['訂貨'], availability: mornings },
+  { availability: noTueWed },
+  { canOpen: false, maxWeeklyHours: 20, availability: evenings },
+  { skills: ['清帳'] },
+  { canOpen: false, canClose: false, maxWeeklyHours: 24 },
+];
 
 type Cell = null | 'R' | 'A' | [number, number, Partial<Pick<EntryInput, 'tag' | 'location' | 'training'>>?];
 
@@ -36,11 +54,36 @@ const DAY_TASKS = ['Vivian 訂甜甜圈／備品；Ethan 換錢', 'Grace 訂甜�
 
 export function seedIfEmpty(repo: Repo, withDemo: boolean): void {
   if (repo.listStores().length) return;
-  const store = repo.createStore(withDemo ? '示範門市' : '我的門市', defaultSettings());
-  if (!withDemo) return;
+  const settings = defaultSettings();
+  if (!withDemo) {
+    repo.createStore('我的門市', settings);
+    return;
+  }
+  settings.auto = { ...settings.auto, openSkill: '值班', closeSkill: '清帳', closeCount: [2, 2, 2, 2, 3, 3, 2] };
+  const store = repo.createStore('示範門市', settings);
 
   repo.tx(() => {
-    const employees = DEMO_EMPLOYEES.map((e, i) => repo.saveEmployee({ ...e, storeId: store.id, active: true, sortOrder: i + 1 }));
+    const employees = DEMO_EMPLOYEES.map((e, i) =>
+      repo.saveEmployee({
+        ...e,
+        storeId: store.id,
+        active: true,
+        sortOrder: i + 1,
+        skills: [],
+        canOpen: true,
+        canClose: true,
+        minWeeklyHours: null,
+        maxWeeklyHours: null,
+        maxDaysPerWeek: null,
+        availability: null,
+        ...DEMO_AUTO[i],
+      }),
+    );
+    // 示範：Ethan 和 Kevin 不排在同一時段
+    repo.updateStore(store.id, store.name, {
+      ...settings,
+      auto: { ...settings.auto, conflicts: [{ a: employees[4].id, b: employees[9].id }] },
+    });
     const thisWeek = startOfWeek(todayLocal());
     for (const weekOffset of [-7, 0, 7, 14]) {
       const weekStart = addDays(thisWeek, weekOffset);

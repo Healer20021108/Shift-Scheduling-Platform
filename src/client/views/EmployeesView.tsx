@@ -1,7 +1,11 @@
 import { useState } from 'react';
-import type { Employee } from '../../shared/types';
+import { employeeLimits } from '../../shared/autoschedule';
+import { WEEKDAY_ZH } from '../../shared/dates';
+import type { TimeFormat } from '../../shared/time';
+import { ALL_DAY, type AutoRules, type DayAvailability, type Employee } from '../../shared/types';
 import { api } from '../api';
 import { useApp } from '../context';
+import { AvailabilityInput, availabilityText } from '../components/availability';
 import { Empty, Icon, Modal } from '../components/ui';
 
 type Draft = Omit<Employee, 'id' | 'storeId' | 'sortOrder'> & { id?: number };
@@ -15,10 +19,18 @@ const blank = (position: string): Draft => ({
   employmentType: 'PT',
   hourlyWage: null,
   active: true,
+  skills: [],
+  canOpen: true,
+  canClose: true,
+  minWeeklyHours: null,
+  maxWeeklyHours: null,
+  maxDaysPerWeek: null,
+  availability: null,
 });
 
 export function EmployeesView() {
-  const { store, allEmployees, reloadEmployees, canEdit, run } = useApp();
+  const { store, allEmployees, reloadEmployees, canEdit, run, timeFormat } = useApp();
+  const rules = store!.settings.auto;
   const [showInactive, setShowInactive] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const list = allEmployees.filter((e) => showInactive || e.active);
@@ -82,6 +94,7 @@ export function EmployeesView() {
                     .filter(Boolean)
                     .join(' · ')}
                 </div>
+                <EmployeeRules emp={emp} rules={rules} fmt={timeFormat} />
               </div>
               {canEdit && (
                 <div className="er-actions">
@@ -123,16 +136,58 @@ export function EmployeesView() {
   );
 }
 
+function EmployeeRules({ emp, rules, fmt }: { emp: Employee; rules: AutoRules; fmt: TimeFormat }) {
+  const lim = employeeLimits(emp, rules);
+  const limited = (emp.availability ?? [])
+    .map((a, d) => (a.kind === 'any' ? null : `${WEEKDAY_ZH[d]} ${availabilityText(a, fmt)}`))
+    .filter(Boolean);
+  return (
+    <div className="emp-rules">
+      <span className="chip">
+        每週 {lim.minHours ? `${lim.minHours}–` : '≤ '}
+        {lim.maxHours} 小時 · 最多 {lim.maxDays} 天
+      </span>
+      {emp.skills.map((s) => (
+        <span key={s} className="chip chip-skill">
+          {s}
+        </span>
+      ))}
+      {!emp.canOpen && <span className="chip chip-no">不開店</span>}
+      {!emp.canClose && <span className="chip chip-no">不收店</span>}
+      {limited.length > 0 && <span className="chip">可上班：{limited.join('、')}</span>}
+    </div>
+  );
+}
+
 function EmployeeForm({ draft, positions, onClose, onSaved }: { draft: Draft; positions: string[]; onClose: () => void; onSaved: () => void }) {
-  const { store, run } = useApp();
+  const { store, run, timeFormat } = useApp();
+  const settings = store!.settings;
+  const rules = settings.auto;
   const [d, setD] = useState<Draft>(draft);
   const [wage, setWage] = useState(draft.hourlyWage?.toString() ?? '');
+  const [minH, setMinH] = useState(draft.minWeeklyHours?.toString() ?? '');
+  const [maxH, setMaxH] = useState(draft.maxWeeklyHours?.toString() ?? '');
+  const [maxD, setMaxD] = useState(draft.maxDaysPerWeek?.toString() ?? '');
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD({ ...d, [k]: v });
   const valid = Boolean(d.nameZh.trim() || d.nameEn.trim());
+  const ft = d.employmentType === 'FT';
+  const week: DayAvailability[] = d.availability ?? Array.from({ length: 7 }, () => ALL_DAY);
+  const numOrNull = (v: string) => (v.trim() === '' ? null : Number(v));
+
+  const setDay = (i: number, v: DayAvailability) => {
+    const next = week.map((x, j) => (j === i ? v : x));
+    set('availability', next.every((x) => x.kind === 'any') ? null : next);
+  };
 
   async function save() {
     if (!valid) return;
-    const body = { ...d, hourlyWage: wage.trim() === '' ? null : Number(wage) };
+    const body = {
+      ...d,
+      hourlyWage: numOrNull(wage),
+      minWeeklyHours: numOrNull(minH),
+      maxWeeklyHours: numOrNull(maxH),
+      maxDaysPerWeek: numOrNull(maxD),
+    };
     const ok = d.id
       ? await run(() => api.updateEmployee({ ...body, id: d.id! }), '已儲存')
       : await run(() => api.createEmployee(store!.id, body), '已新增');
@@ -141,6 +196,7 @@ function EmployeeForm({ draft, positions, onClose, onSaved }: { draft: Draft; po
 
   return (
     <Modal
+      wide
       title={d.id ? '編輯員工' : '新增員工'}
       onClose={onClose}
       footer={
@@ -171,15 +227,9 @@ function EmployeeForm({ draft, positions, onClose, onSaved }: { draft: Draft; po
             <span>英文名</span>
             <input value={d.nameEn} onChange={(e) => set('nameEn', e.target.value)} />
           </label>
-        </div>
-        <div className="field-row">
           <label className="field grow">
             <span>員工編號</span>
             <input value={d.code} onChange={(e) => set('code', e.target.value)} inputMode="numeric" />
-          </label>
-          <label className="field grow">
-            <span>到職日</span>
-            <input type="date" value={d.hireDate ?? ''} onChange={(e) => set('hireDate', e.target.value || null)} />
           </label>
         </div>
         <div className="field-row">
@@ -200,11 +250,79 @@ function EmployeeForm({ draft, positions, onClose, onSaved }: { draft: Draft; po
             </select>
           </label>
           <label className="field">
+            <span>到職日</span>
+            <input type="date" value={d.hireDate ?? ''} onChange={(e) => set('hireDate', e.target.value || null)} />
+          </label>
+          <label className="field">
             <span>時薪</span>
             <input value={wage} onChange={(e) => setWage(e.target.value)} inputMode="decimal" placeholder="選填" />
           </label>
         </div>
-        <p className="hint">時薪用來估算人力成本；沒填會以門市設定的平均時薪計算。</p>
+
+        <h3 className="form-section">自動排班</h3>
+        <div className="field-row">
+          <label className="field">
+            <span>每週最低工時</span>
+            <input value={minH} onChange={(e) => setMinH(e.target.value)} inputMode="decimal" placeholder={`預設 ${ft ? rules.ftMinHours : 0}`} />
+          </label>
+          <label className="field">
+            <span>每週最高工時</span>
+            <input
+              value={maxH}
+              onChange={(e) => setMaxH(e.target.value)}
+              inputMode="decimal"
+              placeholder={`預設 ${ft ? rules.ftMaxHours : rules.ptMaxHours}`}
+            />
+          </label>
+          <label className="field">
+            <span>每週最多天數</span>
+            <input value={maxD} onChange={(e) => setMaxD(e.target.value)} inputMode="numeric" placeholder={`預設 ${rules.maxDaysPerWeek}`} />
+          </label>
+        </div>
+        <div className="field">
+          <span>能力</span>
+          <div className="chip-row">
+            {settings.skills.map((sk) => {
+              const on = d.skills.includes(sk);
+              return (
+                <button
+                  type="button"
+                  key={sk}
+                  className={`chip-btn${on ? ' active' : ''}`}
+                  onClick={() => set('skills', on ? d.skills.filter((x) => x !== sk) : [...d.skills, sk])}
+                  aria-pressed={on}
+                >
+                  {on ? '✓ ' : ''}
+                  {sk}
+                </button>
+              );
+            })}
+            {settings.skills.length === 0 && <span className="hint">可在「設定」新增能力項目</span>}
+          </div>
+        </div>
+        <div className="field-row checks">
+          <label className="field check">
+            <input type="checkbox" checked={d.canOpen} onChange={(e) => set('canOpen', e.target.checked)} />
+            <span>可以開店</span>
+          </label>
+          <label className="field check">
+            <input type="checkbox" checked={d.canClose} onChange={(e) => set('canClose', e.target.checked)} />
+            <span>可以收店</span>
+          </label>
+        </div>
+
+        <div className="field">
+          <span>固定可上班時間（每週）</span>
+          <div className="avail-week">
+            {week.map((av, i) => (
+              <div key={i} className="avail-day">
+                <b className={i >= 5 ? 'weekend' : ''}>星期{WEEKDAY_ZH[i]}</b>
+                <AvailabilityInput value={av} onChange={(v) => setDay(i, v)} fmt={timeFormat} compact />
+              </div>
+            ))}
+          </div>
+          <p className="hint">某一週有特別安排（例如考試），可以到「自動排班」頁面調整那一天。</p>
+        </div>
         <button type="submit" hidden />
       </form>
     </Modal>

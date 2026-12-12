@@ -19,6 +19,7 @@ const PATHS: Record<string, string> = {
   up: 'M18 15l-6-6-6 6',
   down: 'M6 9l6 6 6-6',
   chart: 'M3 3v18h18M7 15l4-4 3 3 5-6',
+  spark: 'M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7-4.7-1.8 4.7-1.8zM19 15l.9 2.1 2.1.9-2.1.9L19 21l-.9-2.1-2.1-.9 2.1-.9z',
 };
 
 export function Icon({ name, size = 18 }: { name: keyof typeof PATHS | string; size?: number }) {

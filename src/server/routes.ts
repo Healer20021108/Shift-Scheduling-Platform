@@ -1,6 +1,15 @@
 import { Router, type Request } from 'express';
+import { autoSchedule } from '../shared/autoschedule';
 import { addDays, diffDays, isValidDate, isValidMonth, weekdayIndex } from '../shared/dates';
-import { normalizeSettings, type Employee, type EntryInput, type EntryType, type StoreSettings } from '../shared/types';
+import {
+  normalizeSettings,
+  type AvailabilityKind,
+  type DayAvailability,
+  type Employee,
+  type EntryInput,
+  type EntryType,
+  type StoreSettings,
+} from '../shared/types';
 import type { Repo } from './db';
 import type { createAuth } from './auth';
 
@@ -37,6 +46,19 @@ const dateParam = (v: unknown, name = '日期'): string => {
   return v;
 };
 const isQuarterHour = (n: number) => Number.isInteger(n * 4);
+const AVAILABILITY_KINDS: AvailabilityKind[] = ['any', 'none', 'window'];
+
+function parseDayAvailability(raw: unknown): DayAvailability {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const kind = AVAILABILITY_KINDS.includes(r.kind as AvailabilityKind) ? (r.kind as AvailabilityKind) : 'any';
+  if (kind !== 'window') return { kind, from: null, to: null };
+  const from = optNum(r.from);
+  const to = optNum(r.to);
+  if (from === null && to === null) return { kind: 'any', from: null, to: null };
+  if ((from !== null && (from < 0 || from > 30)) || (to !== null && (to < 0 || to > 30))) throw new HttpError(400, '可上班時間不正確');
+  if (from !== null && to !== null && to <= from) throw new HttpError(400, '可上班的結束時間要晚於開始時間');
+  return { kind, from, to };
+}
 
 function parseSettings(raw: unknown): StoreSettings {
   if (!raw || typeof raw !== 'object') throw new HttpError(400, '門市設定格式不正確');
@@ -68,6 +90,40 @@ function parseSettings(raw: unknown): StoreSettings {
     ftMonthlyHours: num(s.ftMonthlyHours, 0, 400, '正職月工時'),
     ftMonthlyOffDays: num(s.ftMonthlyOffDays, 0, 31, '正職月休天數'),
     minStaff: num(s.minStaff, 0, 50, '最少人力'),
+    skills: [...new Set(s.skills.map((t) => str(t, 20)).filter(Boolean))].slice(0, 30),
+    auto: (() => {
+      const a = s.auto;
+      const counts = (arr: unknown[], label: string) => arr.map((v) => Math.round(num(v, 0, 50, label)));
+      const minShiftHours = num(a.minShiftHours, 1, 16, '最短班');
+      const maxShiftHours = num(a.maxShiftHours, 1, 16, '最長班');
+      if (maxShiftHours < minShiftHours) throw new HttpError(400, '最長班不可短於最短班');
+      return {
+        openPrep: num(a.openPrep, 0, 4, '開店準備時間'),
+        closeAfter: num(a.closeAfter, 0, 4, '收店時間'),
+        openCount: counts(a.openCount, '開店人數'),
+        closeCount: counts(a.closeCount, '收店人數'),
+        openSkill: str(a.openSkill, 20),
+        closeSkill: str(a.closeSkill, 20),
+        leadSkill: str(a.leadSkill, 20),
+        peaks: a.peaks.slice(0, 30).map((p) => {
+          const from = num(p.from, 0, 30, '尖峰時段');
+          const to = num(p.to, 0, 30, '尖峰時段');
+          if (to <= from) throw new HttpError(400, '尖峰時段的結束時間要晚於開始時間');
+          const days = Array.isArray(p.days) ? [...new Set(p.days.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))] : [];
+          return { days, from, to, min: Math.round(num(p.min, 0, 50, '尖峰人數')) };
+        }),
+        minShiftHours,
+        maxShiftHours,
+        maxDaysPerWeek: Math.round(num(a.maxDaysPerWeek, 1, 7, '每週最多天數')),
+        ftMinHours: num(a.ftMinHours, 0, 84, '正職最低工時'),
+        ftMaxHours: num(a.ftMaxHours, 0, 84, '正職最高工時'),
+        ptMaxHours: num(a.ptMaxHours, 0, 84, '兼職最高工時'),
+        conflicts: a.conflicts
+          .slice(0, 100)
+          .map((c) => ({ a: Number(c.a), b: Number(c.b) }))
+          .filter((c) => Number.isInteger(c.a) && Number.isInteger(c.b) && c.a !== c.b),
+      };
+    })(),
   };
 }
 
@@ -134,6 +190,13 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): R
     res.json(repo.listEmployees(store(req).id, req.query.all === '1'));
   });
 
+  const limit = (v: unknown, old: number | null | undefined, label: string, max: number) => {
+    if (v === undefined) return old ?? null;
+    const n = optNum(v);
+    if (n !== null && (n < 0 || n > max)) throw new HttpError(400, `${label}應介於 0～${max}`);
+    return n;
+  };
+
   const parseEmployee = (body: Record<string, unknown>, storeId: number, existing?: Employee) => {
     const nameZh = str(body.nameZh, 30);
     const nameEn = str(body.nameEn, 30);
@@ -153,6 +216,18 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): R
       hourlyWage: wage,
       active: body.active === undefined ? (existing?.active ?? true) : Boolean(body.active),
       sortOrder: existing?.sortOrder ?? repo.nextSortOrder(storeId),
+      skills: Array.isArray(body.skills) ? [...new Set(body.skills.map((v) => str(v, 20)).filter(Boolean))] : (existing?.skills ?? []),
+      canOpen: body.canOpen === undefined ? (existing?.canOpen ?? true) : Boolean(body.canOpen),
+      canClose: body.canClose === undefined ? (existing?.canClose ?? true) : Boolean(body.canClose),
+      minWeeklyHours: limit(body.minWeeklyHours, existing?.minWeeklyHours, '最低工時', 84),
+      maxWeeklyHours: limit(body.maxWeeklyHours, existing?.maxWeeklyHours, '最高工時', 84),
+      maxDaysPerWeek: limit(body.maxDaysPerWeek, existing?.maxDaysPerWeek, '每週最多天數', 7),
+      availability:
+        body.availability === undefined
+          ? (existing?.availability ?? null)
+          : Array.isArray(body.availability) && body.availability.length === 7
+            ? body.availability.map(parseDayAvailability)
+            : null,
     };
   };
 
@@ -279,6 +354,107 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): R
       }
     });
     res.json({ copied, skipped });
+  });
+
+  // ---------- 可上班時間 ----------
+  r.get('/stores/:storeId/availability', (req, res) => {
+    const s = store(req);
+    const { from, to } = range(req);
+    res.json(repo.listAvailability(s.id, from, to));
+  });
+
+  /** kind 為 default 時刪除當天設定，改回員工的固定可上班時間 */
+  r.put('/stores/:storeId/availability', (req, res) => {
+    const s = store(req);
+    const b = req.body ?? {};
+    const emp = repo.getEmployee(intParam(b.employeeId, '員工'));
+    if (!emp || emp.storeId !== s.id) throw new HttpError(400, '這位員工不屬於此門市');
+    const dates: string[] = Array.isArray(b.dates) ? b.dates.map((d: unknown) => dateParam(d)) : [dateParam(b.date)];
+    if (dates.length > 31) throw new HttpError(400, '一次最多設定 31 天');
+    repo.tx(() => {
+      for (const date of dates) {
+        if (b.kind === 'default') repo.deleteAvailability(emp.id, date);
+        else repo.saveAvailability({ storeId: s.id, employeeId: emp.id, date, ...parseDayAvailability(b) });
+      }
+    });
+    res.json(repo.listAvailability(s.id, dates.reduce((a, d) => (d < a ? d : a)), dates.reduce((a, d) => (d > a ? d : a))));
+  });
+
+  // ---------- 自動排班 ----------
+  const weekParam = (v: unknown) => {
+    const w = dateParam(v, '週起始日');
+    if (weekdayIndex(w) !== 0) throw new HttpError(400, '週起始日必須是星期一');
+    return w;
+  };
+
+  /** 產生建議班表（不會寫入資料庫） */
+  r.post('/stores/:storeId/auto-schedule', (req, res) => {
+    const s = store(req);
+    const weekStart = weekParam(req.body?.weekStart);
+    const mode = req.body?.mode === 'replace' ? 'replace' : 'keep';
+    const seed = Number.isInteger(req.body?.seed) ? req.body.seed : Math.floor(Math.random() * 1e9);
+    const result = autoSchedule({
+      weekStart,
+      settings: s.settings,
+      employees: repo.listEmployees(s.id, false),
+      entries: repo.listEntries(s.id, addDays(weekStart, -7), addDays(weekStart, 7)),
+      availability: repo.listAvailability(s.id, weekStart, addDays(weekStart, 6)),
+      mode,
+      seed,
+      timeLimitMs: 1500,
+    });
+    res.json({ ...result, seed, mode, weekStart });
+  });
+
+  /** 套用建議班表 */
+  r.post('/stores/:storeId/auto-schedule/apply', (req, res) => {
+    const s = store(req);
+    const weekStart = weekParam(req.body?.weekStart);
+    const weekEnd = addDays(weekStart, 6);
+    const shifts = Array.isArray(req.body?.shifts) ? req.body.shifts : [];
+    const replacedIds: number[] = Array.isArray(req.body?.replacedIds) ? req.body.replacedIds.map((v: unknown) => intParam(v, '班表')) : [];
+    const active = new Set(repo.listEmployees(s.id, false).map((e) => e.id));
+    let created = 0;
+    let skipped = 0;
+    let removed = 0;
+    repo.tx(() => {
+      for (const id of replacedIds) {
+        const e = repo.getEntry(id);
+        if (!e || e.storeId !== s.id || e.date < weekStart || e.date > weekEnd || e.type !== 'shift' || e.location || e.training) continue;
+        repo.deleteEntry(id);
+        removed++;
+      }
+      for (const raw of shifts) {
+        const employeeId = intParam(raw?.employeeId, '員工');
+        const date = dateParam(raw?.date);
+        const start = optNum(raw?.start);
+        const end = optNum(raw?.end);
+        if (!active.has(employeeId) || date < weekStart || date > weekEnd) throw new HttpError(400, '班表資料不正確');
+        if (start === null || end === null || start < 0 || end > 30 || end <= start || !isQuarterHour(start) || !isQuarterHour(end)) {
+          throw new HttpError(400, '班表時間不正確');
+        }
+        if (repo.findEmployeeEntry(employeeId, date)) {
+          skipped++;
+          continue;
+        }
+        repo.saveEntry({
+          storeId: s.id,
+          date,
+          employeeId,
+          guestName: null,
+          type: 'shift',
+          start,
+          end,
+          breakHours: null,
+          tag: '',
+          location: '',
+          training: false,
+          note: '',
+        });
+        created++;
+      }
+    });
+    res.json({ created, skipped, removed });
   });
 
   // ---------- 每日備註 / 週 / 月設定 ----------

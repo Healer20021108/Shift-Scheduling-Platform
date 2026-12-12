@@ -1,0 +1,670 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { effectiveAvailability, employeeLimits, isPlain } from '../../shared/autoschedule';
+import { entryHours, isWorking, shortName } from '../../shared/calc';
+import { WEEKDAY_ZH, addDays, isValidDate, isWeekend, shortDate, startOfWeek, todayLocal, weekDates } from '../../shared/dates';
+import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
+import type { Availability, DayAvailability, Employee, Entry } from '../../shared/types';
+import { api, type AutoPreview } from '../api';
+import { useApp } from '../context';
+import { navigate, useIsPhone } from '../hooks';
+import { AvailabilityInput, availabilityText } from '../components/availability';
+import { OFF_LABEL } from '../components/shift';
+import { Empty, Icon, Modal } from '../components/ui';
+
+interface AvTarget {
+  employee: Employee;
+  date: string;
+  current: DayAvailability;
+  override: boolean;
+}
+
+export function AutoView({ date }: { date: string | null }) {
+  const { store, employees, canEdit, timeFormat: fmt, run, notify } = useApp();
+  const settings = store!.settings;
+  const rules = settings.auto;
+  const isPhone = useIsPhone();
+  const weekStart = startOfWeek(date && isValidDate(date) ? date : addDays(todayLocal(), 7));
+  const dates = useMemo(() => weekDates(weekStart), [weekStart]);
+
+  const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [overrides, setOverrides] = useState<Availability[]>([]);
+  const [editing, setEditing] = useState<AvTarget | null>(null);
+  const [mode, setMode] = useState<'keep' | 'replace'>('keep');
+  const [preview, setPreview] = useState<AutoPreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const reqId = useRef(0);
+
+  const load = useCallback(async () => {
+    const id = ++reqId.current;
+    const [sched, av] = await Promise.all([
+      api.schedule(store!.id, weekStart, addDays(weekStart, 6)),
+      api.availability(store!.id, weekStart, addDays(weekStart, 6)),
+    ]);
+    if (id !== reqId.current) return;
+    setEntries(sched.entries);
+    setOverrides(av);
+  }, [store, weekStart]);
+
+  useEffect(() => {
+    setEntries(null);
+    setPreview(null);
+    run(load);
+  }, [load, run]);
+
+  const entryOf = useMemo(() => {
+    const m = new Map<string, Entry>();
+    for (const e of entries ?? []) if (e.employeeId !== null) m.set(`${e.employeeId}|${e.date}`, e);
+    return m;
+  }, [entries]);
+
+  const plainCount = (entries ?? []).filter((e) => e.employeeId !== null && isPlain(e)).length;
+
+  async function generate(seed?: number) {
+    setBusy(true);
+    const r = await run(() => api.autoSchedule(store!.id, weekStart, mode, seed));
+    setBusy(false);
+    if (r) setPreview(r);
+  }
+
+  async function apply() {
+    if (!preview) return;
+    if (preview.replacedIds.length && !window.confirm(`會刪除本週 ${preview.replacedIds.length} 個原本排好的班，換成新的班表。確定套用？`)) return;
+    setBusy(true);
+    const r = await run(() => api.applyAutoSchedule(store!.id, weekStart, preview.shifts, preview.replacedIds));
+    setBusy(false);
+    if (r) {
+      notify(`已套用 ${r.created} 個班${r.skipped ? `，略過 ${r.skipped} 個已有排班的格子` : ''}`);
+      navigate(`#/week/${weekStart}`);
+    }
+  }
+
+  const label = `${weekStart.replaceAll('-', '/')} – ${shortDate(dates[6])}`;
+
+  return (
+    <div className="page">
+      <div className="toolbar">
+        <div className="nav-group">
+          <button className="icon-btn" onClick={() => navigate(`#/auto/${addDays(weekStart, -7)}`)} aria-label="上一週">
+            <Icon name="left" />
+          </button>
+          <h1 className="period">{label}</h1>
+          <button className="icon-btn" onClick={() => navigate(`#/auto/${addDays(weekStart, 7)}`)} aria-label="下一週">
+            <Icon name="right" />
+          </button>
+        </div>
+        <a className="btn small" href={`#/week/${weekStart}`}>
+          <Icon name="week" size={16} /> 看這週班表
+        </a>
+      </div>
+
+      {employees.length === 0 ? (
+        <Empty>
+          還沒有員工。<a href="#/employees">先到「員工」新增人員</a>。
+        </Empty>
+      ) : !entries ? (
+        <div className="loading">載入中…</div>
+      ) : (
+        <>
+          <section className="card step">
+            <div className="step-head">
+              <span className="step-num">1</span>
+              <div>
+                <h2>這週可以上班的時間</h2>
+                <p className="hint">
+                  預設使用員工的固定可上班時間。點格子可以只改這一週。畫休、排休、請假會自動當作不能上班。
+                </p>
+              </div>
+            </div>
+            <AvailabilityGrid
+              employees={employees}
+              dates={dates}
+              overrides={overrides}
+              entryOf={entryOf}
+              fmt={fmt}
+              canEdit={canEdit}
+              isPhone={isPhone}
+              onEdit={setEditing}
+            />
+          </section>
+
+          <section className="card step">
+            <div className="step-head">
+              <span className="step-num">2</span>
+              <div>
+                <h2>排班規則</h2>
+                <p className="hint">
+                  <a href="#/settings" onClick={() => setTimeout(() => document.getElementById('auto-rules')?.scrollIntoView(), 50)}>
+                    到「設定」修改規則
+                  </a>
+                  ；每個人的工時、能力、能否開收店在「員工」頁設定。
+                </p>
+              </div>
+            </div>
+            <RulesSummary />
+          </section>
+
+          <section className="card step">
+            <div className="step-head">
+              <span className="step-num">3</span>
+              <div>
+                <h2>產生班表</h2>
+                <p className="hint">系統會依規則排出工時最平均的班表，看過沒問題再套用，之後仍可在週班表手動調整。</p>
+              </div>
+            </div>
+            <div className="mode-options">
+              <label className={`mode-option${mode === 'keep' ? ' active' : ''}`}>
+                <input type="radio" name="mode" checked={mode === 'keep'} onChange={() => setMode('keep')} />
+                <span>
+                  <b>只排空白格</b>
+                  <small>保留這週已經排好的班{plainCount ? `（${plainCount} 個）` : ''}</small>
+                </span>
+              </label>
+              <label className={`mode-option${mode === 'replace' ? ' active' : ''}`}>
+                <input type="radio" name="mode" checked={mode === 'replace'} onChange={() => setMode('replace')} />
+                <span>
+                  <b>整週重新排</b>
+                  <small>保留畫休、排休、請假、外店支援與教育訓練</small>
+                </span>
+              </label>
+            </div>
+            <div className="btn-row">
+              <button className="btn primary" onClick={() => generate()} disabled={busy || !canEdit}>
+                <Icon name="spark" size={16} />
+                {preview ? '重新產生' : '產生班表'}
+              </button>
+              {!canEdit && <span className="hint">登入管理者後才能自動排班。</span>}
+              {busy && <span className="hint">計算中…</span>}
+            </div>
+          </section>
+
+          {preview && (
+            <PreviewPanel
+              preview={preview}
+              employees={employees}
+              dates={dates}
+              entryOf={entryOf}
+              fmt={fmt}
+              isPhone={isPhone}
+              busy={busy}
+              onApply={apply}
+              onAnother={() => generate()}
+              onDiscard={() => setPreview(null)}
+            />
+          )}
+        </>
+      )}
+
+      {editing && (
+        <AvailabilityEditor
+          target={editing}
+          weekDates={dates}
+          fmt={fmt}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            setPreview(null);
+            run(load);
+          }}
+        />
+      )}
+    </div>
+  );
+
+  function RulesSummary() {
+    const sameCounts = (arr: number[]) => (arr.every((v) => v === arr[0]) ? `${arr[0]} 人` : arr.map((v, i) => `${WEEKDAY_ZH[i]}${v}`).join(' '));
+    const nameOf = (id: number) => {
+      const e = employees.find((x) => x.id === id);
+      return e ? shortName(e) : '?';
+    };
+    return (
+      <ul className="rules-summary">
+        <li>
+          <b>開店</b>提前 {rules.openPrep} 小時，{sameCounts(rules.openCount)}
+          {rules.openSkill && `，至少一位「${rules.openSkill}」`}
+        </li>
+        <li>
+          <b>收店</b>打烊後 {rules.closeAfter} 小時，{sameCounts(rules.closeCount)}
+          {rules.closeSkill && `，至少一位「${rules.closeSkill}」`}
+        </li>
+        <li>
+          <b>人力</b>每個時段至少 {settings.minStaff} 人
+          {rules.peaks.map((p, i) => (
+            <span key={i}>
+              ；{p.days.length === 7 ? '每天' : p.days.map((d) => WEEKDAY_ZH[d]).join('')} {formatTime(p.from, fmt)}–{formatTime(p.to, fmt)} 至少 {p.min} 人
+            </span>
+          ))}
+          {rules.leadSkill && `；隨時要有一位「${rules.leadSkill}」`}
+        </li>
+        <li>
+          <b>班別</b>每班 {rules.minShiftHours}–{rules.maxShiftHours} 小時，每週最多 {rules.maxDaysPerWeek} 天；正職 {rules.ftMinHours}–{rules.ftMaxHours} 小時，兼職最多{' '}
+          {rules.ptMaxHours} 小時
+        </li>
+        {rules.conflicts.length > 0 && (
+          <li>
+            <b>不同班</b>
+            {rules.conflicts.map((c) => `${nameOf(c.a)} × ${nameOf(c.b)}`).join('、')}
+          </li>
+        )}
+      </ul>
+    );
+  }
+}
+
+function AvailabilityGrid({
+  employees,
+  dates,
+  overrides,
+  entryOf,
+  fmt,
+  canEdit,
+  isPhone,
+  onEdit,
+}: {
+  employees: Employee[];
+  dates: string[];
+  overrides: Availability[];
+  entryOf: Map<string, Entry>;
+  fmt: TimeFormat;
+  canEdit: boolean;
+  isPhone: boolean;
+  onEdit: (t: AvTarget) => void;
+}) {
+  const { store } = useApp();
+  const rules = store!.settings.auto;
+
+  const cell = (emp: Employee, d: string, di: number) => {
+    const entry = entryOf.get(`${emp.id}|${d}`);
+    const override = overrides.some((a) => a.employeeId === emp.id && a.date === d);
+    const av = effectiveAvailability(emp, d, di, overrides);
+    if (entry && !isWorking(entry)) {
+      return { cls: `av-off ${OFF_LABEL[entry.type]?.cls ?? ''}`, text: OFF_LABEL[entry.type]?.short ?? '', sub: '', editable: false, av, override };
+    }
+    const shift = entry && isWorking(entry) ? `已排 ${formatTime(entry.start, fmt)}–${formatTime(entry.end, fmt)}` : '';
+    return { cls: `av-${av.kind}${override ? ' av-override' : ''}`, text: availabilityText(av, fmt), sub: shift, editable: canEdit, av, override };
+  };
+
+  if (isPhone) {
+    return (
+      <ul className="person-list">
+        {employees.map((emp) => {
+          const lim = employeeLimits(emp, rules);
+          return (
+            <li key={emp.id} className="person-card flat">
+              <div className="pc-head">
+                <span className="si-name">{shortName(emp)}</span>
+                <span className="muted">
+                  {emp.employmentType === 'FT' ? '正職' : '兼職'} {lim.minHours ? `${lim.minHours}–` : '≤'}
+                  {lim.maxHours}h
+                </span>
+              </div>
+              <div className="pc-days">
+                {dates.map((d, di) => {
+                  const c = cell(emp, d, di);
+                  return (
+                    <button
+                      key={d}
+                      className={`pc-day av-cell ${c.cls}${isWeekend(d) ? ' weekend' : ''}`}
+                      disabled={!c.editable}
+                      onClick={() => onEdit({ employee: emp, date: d, current: c.av, override: c.override })}
+                    >
+                      <span className="wd">{WEEKDAY_ZH[di]}</span>
+                      <span className="t">{c.text}</span>
+                      {c.sub && <i className="av-has-shift" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  return (
+    <div className="table-wrap flat">
+      <table className="week-table av-table">
+        <thead>
+          <tr>
+            <th className="sticky-col corner">員工</th>
+            {dates.map((d, di) => (
+              <th key={d} className={isWeekend(d) ? 'weekend' : ''}>
+                <div className="th-day">{WEEKDAY_ZH[di]}</div>
+                <div className="th-date">{shortDate(d)}</div>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {employees.map((emp) => {
+            const lim = employeeLimits(emp, rules);
+            return (
+              <tr key={emp.id}>
+                <th className="sticky-col emp-cell">
+                  <div className="emp-name">{shortName(emp)}</div>
+                  <div className="emp-sub">
+                    {emp.employmentType === 'FT' ? '正職' : '兼職'} {lim.minHours ? `${lim.minHours}–` : '≤ '}
+                    {lim.maxHours}h · {lim.maxDays}天
+                    {!emp.canOpen && ' · 不開'}
+                    {!emp.canClose && ' · 不收'}
+                  </div>
+                </th>
+                {dates.map((d, di) => {
+                  const c = cell(emp, d, di);
+                  return (
+                    <td key={d} className={c.cls}>
+                      <button
+                        className="cell-btn av-btn"
+                        disabled={!c.editable}
+                        onClick={() => onEdit({ employee: emp, date: d, current: c.av, override: c.override })}
+                      >
+                        <span>{c.text}</span>
+                        {c.sub && <small>{c.sub}</small>}
+                      </button>
+                    </td>
+                  );
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <div className="legend av-legend">
+        <span>
+          <i className="lg av-any" />可以
+        </span>
+        <span>
+          <i className="lg av-window" />只能某段時間
+        </span>
+        <span>
+          <i className="lg av-none" />不能上班
+        </span>
+        <span>
+          <i className="lg av-override-lg" />只改這週
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function AvailabilityEditor({
+  target,
+  weekDates: dates,
+  fmt,
+  onClose,
+  onSaved,
+}: {
+  target: AvTarget;
+  weekDates: string[];
+  fmt: TimeFormat;
+  onClose: () => void;
+  onSaved: (list: Availability[]) => void;
+}) {
+  const { store, run } = useApp();
+  const [value, setValue] = useState<DayAvailability>(target.current);
+  const [wholeWeek, setWholeWeek] = useState(false);
+  const di = dates.indexOf(target.date);
+  const fixed = target.employee.availability?.[di];
+
+  async function save(kind?: 'default') {
+    const r = await run(() =>
+      api.saveAvailability(store!.id, {
+        employeeId: target.employee.id,
+        dates: wholeWeek ? dates : [target.date],
+        kind: kind ?? value.kind,
+        from: value.from,
+        to: value.to,
+      }),
+    );
+    if (r) onSaved(r);
+  }
+
+  return (
+    <Modal
+      title={
+        <>
+          {shortName(target.employee)}
+          <span className="muted">
+            {' '}
+            · {shortDate(target.date)}（{WEEKDAY_ZH[di]}）
+          </span>
+        </>
+      }
+      onClose={onClose}
+      footer={
+        <>
+          {target.override && (
+            <button className="btn" onClick={() => save('default')}>
+              改回固定設定
+            </button>
+          )}
+          <span className="spacer" />
+          <button className="btn" onClick={onClose}>
+            取消
+          </button>
+          <button className="btn primary" onClick={() => save()}>
+            儲存
+          </button>
+        </>
+      }
+    >
+      <div className="form">
+        <AvailabilityInput value={value} onChange={setValue} fmt={fmt} />
+        <label className="check-inline">
+          <input type="checkbox" checked={wholeWeek} onChange={(e) => setWholeWeek(e.target.checked)} />
+          這週每天都套用
+        </label>
+        <p className="hint">
+          固定設定：{fixed ? availabilityText(fixed, fmt) : '可'}。這裡的修改只影響 {shortDate(dates[0])}–{shortDate(dates[6])} 這一週。
+        </p>
+      </div>
+    </Modal>
+  );
+}
+
+function PreviewPanel({
+  preview,
+  employees,
+  dates,
+  entryOf,
+  fmt,
+  isPhone,
+  busy,
+  onApply,
+  onAnother,
+  onDiscard,
+}: {
+  preview: AutoPreview;
+  employees: Employee[];
+  dates: string[];
+  entryOf: Map<string, Entry>;
+  fmt: TimeFormat;
+  isPhone: boolean;
+  busy: boolean;
+  onApply: () => void;
+  onAnother: () => void;
+  onDiscard: () => void;
+}) {
+  const { store } = useApp();
+  const settings = store!.settings;
+  const replaced = new Set(preview.replacedIds);
+  const proposed = new Map(preview.shifts.map((s) => [`${s.employeeId}|${s.date}`, s]));
+  const stats = new Map(preview.employees.map((s) => [s.employeeId, s]));
+  const errors = preview.issues.filter((i) => i.level === 'error');
+  const warns = preview.issues.filter((i) => i.level === 'warn');
+  const empName = (id: number | null) => {
+    const e = employees.find((x) => x.id === id);
+    return e ? shortName(e) : '';
+  };
+
+  const cellOf = (emp: Employee, d: string) => {
+    const p = proposed.get(`${emp.id}|${d}`);
+    if (p) return { kind: 'new' as const, start: p.start, end: p.end };
+    const e = entryOf.get(`${emp.id}|${d}`);
+    if (!e || replaced.has(e.id)) return null;
+    if (isWorking(e)) return { kind: 'kept' as const, start: e.start as number, end: e.end as number, entry: e };
+    return { kind: 'off' as const, entry: e };
+  };
+
+  const ptHours = preview.employees.filter((s) => employees.find((e) => e.id === s.employeeId)?.employmentType !== 'FT').map((s) => s.hours);
+  const spread = ptHours.length ? Math.max(...ptHours) - Math.min(...ptHours) : 0;
+  const dayHours = dates.map((d) =>
+    employees.reduce((sum, emp) => {
+      const c = cellOf(emp, d);
+      if (!c || c.kind === 'off') return sum;
+      return sum + entryHours({ type: 'shift', start: c.start, end: c.end, breakHours: c.kind === 'kept' ? c.entry.breakHours : null }, settings);
+    }, 0),
+  );
+
+  return (
+    <section className="card preview">
+      <div className="preview-head">
+        <h2>建議班表</h2>
+        <div className="preview-stats">
+          <span>
+            <b>{preview.shifts.length}</b> 個新班
+          </span>
+          <span>
+            總工時 <b>{formatHours(preview.totalHours)}</b>
+          </span>
+          {ptHours.length > 1 && (
+            <span>
+              兼職工時差距 <b>{formatHours(spread)}</b> 小時
+            </span>
+          )}
+          <span className={errors.length ? 'bad' : 'good'}>{errors.length ? `${errors.length} 項需求沒排滿` : '需求全部排滿'}</span>
+        </div>
+      </div>
+
+      {(errors.length > 0 || warns.length > 0) && (
+        <ul className="warn-list preview-issues">
+          {[...errors, ...warns].map((i, k) => (
+            <li key={k} className={i.level}>
+              {i.date && <b>{`${shortDate(i.date)}（${WEEKDAY_ZH[dates.indexOf(i.date)]}）`}</b>}
+              {i.employeeId !== null && <b>{empName(i.employeeId)}</b>} {i.message}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {isPhone ? (
+        <ul className="person-list">
+          {employees.map((emp) => {
+            const st = stats.get(emp.id);
+            return (
+              <li key={emp.id} className="person-card flat">
+                <div className="pc-head">
+                  <span className="si-name">{shortName(emp)}</span>
+                  <span className="muted">
+                    開{st?.opens ?? 0} 收{st?.closes ?? 0}
+                  </span>
+                  <span className={`pc-hours${st && st.hours < st.minHours ? ' bad' : ''}`}>{formatHours(st?.hours ?? 0)}h</span>
+                </div>
+                <div className="pc-days">
+                  {dates.map((d, di) => {
+                    const c = cellOf(emp, d);
+                    return (
+                      <div key={d} className={`pc-day ${c ? `pv-${c.kind}` : ''}${c?.kind === 'off' ? ` has-${c.entry.type}` : ''}${isWeekend(d) ? ' weekend' : ''}`}>
+                        <span className="wd">{WEEKDAY_ZH[di]}</span>
+                        {c && c.kind !== 'off' ? (
+                          <>
+                            <span className="t">{formatTime(c.start, fmt)}</span>
+                            <span className="t">{formatTime(c.end, fmt)}</span>
+                          </>
+                        ) : (
+                          <span className="t off">{c?.kind === 'off' ? OFF_LABEL[c.entry.type]?.short : ''}</span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <div className="table-wrap flat">
+          <table className="week-table preview-table">
+            <thead>
+              <tr>
+                <th className="sticky-col corner">員工</th>
+                {dates.map((d, di) => (
+                  <th key={d} className={isWeekend(d) ? 'weekend' : ''}>
+                    <div className="th-day">{WEEKDAY_ZH[di]}</div>
+                    <div className="th-date">{shortDate(d)}</div>
+                  </th>
+                ))}
+                <th className="total-col">工時</th>
+                <th className="total-col">天數</th>
+                <th className="total-col">開／收</th>
+              </tr>
+            </thead>
+            <tbody>
+              {employees.map((emp) => {
+                const st = stats.get(emp.id);
+                return (
+                  <tr key={emp.id}>
+                    <th className="sticky-col emp-cell">
+                      <div className="emp-name">{shortName(emp)}</div>
+                      <div className="emp-sub">{emp.employmentType === 'FT' ? '正職' : '兼職'}</div>
+                    </th>
+                    {dates.map((d) => {
+                      const c = cellOf(emp, d);
+                      return (
+                        <td key={d} className={c ? `pv-${c.kind}${c.kind === 'off' ? ` has-${c.entry.type}` : ''}` : ''}>
+                          {c && c.kind !== 'off' ? (
+                            <div className="pv-cell">
+                              <span>
+                                {formatTime(c.start, fmt)}–{formatTime(c.end, fmt)}
+                              </span>
+                              {c.kind === 'kept' && <small>原本的班</small>}
+                            </div>
+                          ) : c?.kind === 'off' ? (
+                            <div className="pv-cell off">{OFF_LABEL[c.entry.type]?.short}</div>
+                          ) : null}
+                        </td>
+                      );
+                    })}
+                    <td className={`total-col${st && st.hours < st.minHours - 0.01 ? ' mismatch' : ''}`} title={st ? `範圍 ${st.minHours}–${st.maxHours} 小時` : ''}>
+                      {formatHours(st?.hours ?? 0)}
+                      <small className="range">
+                        {st?.minHours ? `${st.minHours}–` : '≤'}
+                        {st?.maxHours}
+                      </small>
+                    </td>
+                    <td className="total-col">{st?.days ?? 0}</td>
+                    <td className="total-col">
+                      {st?.opens ?? 0}／{st?.closes ?? 0}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr className="strong">
+                <th className="sticky-col">每日工時</th>
+                {dayHours.map((h, i) => (
+                  <td key={dates[i]}>{formatHours(h)}</td>
+                ))}
+                <td className="total-col">{formatHours(dayHours.reduce((a, b) => a + b, 0))}</td>
+                <td colSpan={2} />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      )}
+
+      <div className="btn-row preview-actions">
+        <button className="btn primary" onClick={onApply} disabled={busy || !preview.shifts.length}>
+          套用到週班表
+        </button>
+        <button className="btn" onClick={onAnother} disabled={busy}>
+          換一個版本
+        </button>
+        <button className="btn" onClick={onDiscard} disabled={busy}>
+          不要了
+        </button>
+      </div>
+    </section>
+  );
+}

@@ -1,39 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { coverage, entryHours, laborMetrics, scheduleWarnings, suggestDuty, summarizeDay, summarizeEmployeeMonth } from '../src/shared/calc';
 import { addDays, monthDates, startOfWeek, weekdayIndex } from '../src/shared/dates';
-import { defaultSettings, type Employee, type Entry } from '../src/shared/types';
+import { defaultSettings, type Employee } from '../src/shared/types';
+import { makeEmployee, makeOff, makeShift } from './helpers';
 
 const s = defaultSettings();
-let nextId = 1;
-const shift = (employeeId: number | null, date: string, start: number, end: number, extra: Partial<Entry> = {}): Entry => ({
-  id: nextId++,
-  storeId: 1,
-  date,
-  employeeId,
-  guestName: employeeId === null ? '支援' : null,
-  type: 'shift',
-  start,
-  end,
-  breakHours: null,
-  tag: '',
-  location: '',
-  training: false,
-  note: '',
-  ...extra,
-});
-const emp = (id: number, position = 'PT時薪人員', hireDate = '2024-01-01', wage: number | null = 200): Employee => ({
-  id,
-  storeId: 1,
-  code: String(id),
-  nameZh: `員工${id}`,
-  nameEn: `E${id}`,
-  hireDate,
-  position,
-  employmentType: 'PT',
-  hourlyWage: wage,
-  active: true,
-  sortOrder: id,
-});
+const shift = makeShift;
+const emp = (id: number, position = 'PT時薪人員', hireDate = '2024-01-01', wage: number | null = 200): Employee =>
+  makeEmployee(id, { position, hireDate, hourlyWage: wage });
 
 describe('日期', () => {
   it('以星期一為一週開始', () => {
@@ -131,7 +105,7 @@ describe('月統計', () => {
     const entries = [
       shift(1, '2026-12-01', 9, 17.5),
       shift(1, '2026-12-02', 9, 17.5),
-      { ...shift(1, '2026-12-03', 0, 0), type: 'off_request' as const, start: null, end: null },
+      makeOff(1, '2026-12-03'),
       shift(1, '2026-11-30', 9, 17.5),
     ];
     expect(summarizeEmployeeMonth(1, dates, entries, s)).toEqual({ hours: 16, workDays: 2, offDays: 29, requestedOff: 1, leaveDays: 0 });
