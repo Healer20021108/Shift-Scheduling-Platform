@@ -37,6 +37,54 @@ export function LocalNotice(): ReactElement | null {
   );
 }
 
+/** 頁面用的主程式檔名；每次改版檔名都會不同 */
+function entryScript(doc: Document): string | null {
+  return doc.querySelector('script[type="module"][src]')?.getAttribute('src') ?? null;
+}
+
+/**
+ * 網站改版後提示重新整理。
+ * 從主畫面打開的 App 沒有重新整理按鈕，所以打開時、切回來時和每 10 分鐘檢查一次。
+ */
+export function UpdateBanner(): ReactElement | null {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const current = entryScript(document);
+    if (!import.meta.env.PROD || !current) return;
+    let lastCheck = 0;
+    const check = async () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastCheck < 60_000) return;
+      lastCheck = Date.now();
+      try {
+        const res = await fetch('./', { cache: 'no-store' });
+        if (!res.ok) return;
+        const latest = entryScript(new DOMParser().parseFromString(await res.text(), 'text/html'));
+        if (latest && latest !== current) setReady(true);
+      } catch {
+        // 沒網路時不檢查
+      }
+    };
+    void check();
+    document.addEventListener('visibilitychange', check);
+    const timer = window.setInterval(check, 10 * 60_000);
+    return () => {
+      document.removeEventListener('visibilitychange', check);
+      window.clearInterval(timer);
+    };
+  }, []);
+  if (!ready) return null;
+  return (
+    <div className="local-notice update-notice no-print" role="status">
+      <div>
+        <b>有新版本</b>：重新整理就會換成最新的系統，資料不會受影響。
+      </div>
+      <button className="btn small primary" onClick={() => window.location.reload()}>
+        重新整理
+      </button>
+    </div>
+  );
+}
+
 /** 設定頁：備份、還原、清除 */
 export function LocalDataCard(): ReactElement | null {
   const { notify } = useApp();

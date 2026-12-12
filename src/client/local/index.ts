@@ -4,7 +4,7 @@
  */
 export const LOCAL_MODE: boolean = true;
 export { localRequest } from './transport';
-export { LocalDataCard, LocalNotice } from './LocalUi';
+export { LocalDataCard, LocalNotice, UpdateBanner } from './LocalUi';
 
 export function startLocalMode() {
   // 請瀏覽器盡量不要自動清除這個網站的資料

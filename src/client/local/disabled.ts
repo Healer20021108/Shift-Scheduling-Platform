@@ -6,3 +6,4 @@ export const localRequest: typeof Local.localRequest = () => Promise.reject(new 
 export const startLocalMode: typeof Local.startLocalMode = () => {};
 export const LocalNotice: typeof Local.LocalNotice = () => null;
 export const LocalDataCard: typeof Local.LocalDataCard = () => null;
+export const UpdateBanner: typeof Local.UpdateBanner = () => null;

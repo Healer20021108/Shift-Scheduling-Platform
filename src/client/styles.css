@@ -160,6 +160,11 @@ h3 {
 .local-notice > div {
   flex: 1;
 }
+.update-notice {
+  background: #e8f1fd;
+  border-bottom-color: #b9d3f5;
+  color: #1d3f6e;
+}
 .local-notice-ios {
   display: block;
   margin-top: 2px;

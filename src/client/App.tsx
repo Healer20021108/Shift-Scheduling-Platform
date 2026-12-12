@@ -7,7 +7,7 @@ import { MonthView } from './views/MonthView';
 import { EmployeesView } from './views/EmployeesView';
 import { SettingsView } from './views/SettingsView';
 import { AutoView } from './views/AutoView';
-import { LocalNotice } from '@local';
+import { LocalNotice, UpdateBanner } from '@local';
 
 const NAV: { view: Route['view']; href: string; label: string; icon: string }[] = [
   { view: 'week', href: '#/week', label: '週班表', icon: 'week' },
@@ -75,6 +75,7 @@ export function App() {
           ))}
       </header>
 
+      <UpdateBanner />
       <LocalNotice />
 
       {authRequired && !canEdit && (
