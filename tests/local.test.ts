@@ -19,7 +19,7 @@ describe('試用版（瀏覽器資料庫）', () => {
     expect(stores[0].name).toBe('示範門市');
     expect(stores[0].settings.auto.together.length).toBe(1);
     const emps = (await b.handle('GET', '/stores/1/employees')).data as Employee[];
-    expect(emps.length).toBe(10);
+    expect(emps.length).toBe(11);
     expect((await b.handle('GET', '/auth/status')).data).toEqual({ authRequired: false, canEdit: true });
     expect((await b.handle('GET', '/nope')).status).toBe(404);
     // 驗證錯誤一樣回 400 和中文訊息
