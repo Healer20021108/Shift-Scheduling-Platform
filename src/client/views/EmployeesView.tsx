@@ -192,10 +192,20 @@ function NumberField({
   );
 }
 
+function AbilityButton({ label, selected, onToggle }: { label: string; selected: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" className="chip-btn" aria-pressed={selected} onClick={onToggle}>
+      <Icon name={selected ? 'check' : 'plus'} size={15} />
+      {label}
+    </button>
+  );
+}
+
 function EmployeeForm({ draft, positions, onClose, onSaved }: { draft: Draft; positions: string[]; onClose: () => void; onSaved: () => void }) {
   const { store, run } = useApp();
   const settings = store!.settings;
   const rules = settings.auto;
+  const abilitiesId = useId();
   const [d, setD] = useState<Draft>(draft);
   const [wage, setWage] = useState(draft.hourlyWage?.toString() ?? '');
   const [minH, setMinH] = useState(draft.minWeeklyHours?.toString() ?? '');
@@ -289,36 +299,24 @@ function EmployeeForm({ draft, positions, onClose, onSaved }: { draft: Draft; po
         </div>
         {hint && <p className="hint" aria-live="polite">{hint}</p>}
         <div className="field">
-          <span>能力</span>
-          <div className="chip-row">
+          <span id={abilitiesId}>排班能力（可複選）</span>
+          <div className="chip-row employee-abilities" role="group" aria-labelledby={abilitiesId}>
+            <AbilityButton label="可以開店" selected={d.canOpen} onToggle={() => set('canOpen', !d.canOpen)} />
+            <AbilityButton label="可以收店" selected={d.canClose} onToggle={() => set('canClose', !d.canClose)} />
             {[...new Set([...settings.skills, ...draft.skills])].map((sk) => {
               const on = d.skills.includes(sk);
+              const label = sk === '可以開店' || sk === '可以收店' ? `${sk}（自訂）` : sk;
               return (
-                <button
-                  type="button"
+                <AbilityButton
                   key={sk}
-                  className={`chip-btn${on ? ' active' : ''}`}
-                  onClick={() => set('skills', on ? d.skills.filter((x) => x !== sk) : [...d.skills, sk])}
-                  aria-pressed={on}
-                >
-                  {on ? '✓ ' : ''}
-                  {sk}
-                  {!settings.skills.includes(sk) && '（門市已移除）'}
-                </button>
+                  label={settings.skills.includes(sk) ? label : `${label}（門市已移除）`}
+                  selected={on}
+                  onToggle={() => set('skills', on ? d.skills.filter((x) => x !== sk) : [...d.skills, sk])}
+                />
               );
             })}
-            {settings.skills.length === 0 && <span className="hint">可在「設定」新增能力項目</span>}
           </div>
-        </div>
-        <div className="field-row checks">
-          <label className="field check">
-            <input type="checkbox" checked={d.canOpen} onChange={(e) => set('canOpen', e.target.checked)} />
-            <span>可以開店</span>
-          </label>
-          <label className="field check">
-            <input type="checkbox" checked={d.canClose} onChange={(e) => set('canClose', e.target.checked)} />
-            <span>可以收店</span>
-          </label>
+          {settings.skills.length === 0 && <small className="hint">可在「設定」新增其他能力項目。</small>}
         </div>
 
         <p className="hint">

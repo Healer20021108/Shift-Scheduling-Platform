@@ -460,13 +460,6 @@ main {
 .field-row > .field {
   flex: 1 1 120px;
 }
-.field-row.checks {
-  gap: 24px;
-}
-.field-row.checks > .field.check {
-  flex: none;
-  padding-top: 0;
-}
 input:not([type='checkbox']):not([type='radio']),
 select,
 textarea {
@@ -2178,6 +2171,22 @@ td.pv-kept,
 }
 
 /* 員工頁 */
+.employee-abilities .chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 600;
+}
+.employee-abilities .chip-btn[aria-pressed='true'] {
+  background: var(--navy);
+  border-color: var(--navy);
+  color: white;
+}
 .emp-rules {
   display: flex;
   flex-wrap: wrap;
