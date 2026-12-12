@@ -1,6 +1,3 @@
-import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
 import {
   normalizeSettings,
   type Availability,
@@ -101,6 +98,27 @@ const EMPLOYEE_COLUMNS: [string, string][] = [
 
 type Row = Record<string, unknown>;
 
+export type SqlValue = null | number | bigint | string | Uint8Array;
+
+/**
+ * 用到的 SQLite 功能。伺服器用 node:sqlite（見 sqlite.ts），
+ * 瀏覽器試用版用 sql.js（見 client/local/sqljs.ts），兩邊都符合這個介面。
+ */
+export interface SqlDatabase {
+  exec(sql: string): void;
+  prepare(sql: string): SqlStatement;
+}
+
+/** 參數可以是依序的 ? 參數，或一個物件對應 $name 參數（物件的 key 不含 $） */
+export interface SqlStatement {
+  all(...params: SqlValue[]): unknown[];
+  all(named: Record<string, SqlValue>, ...params: SqlValue[]): unknown[];
+  get(...params: SqlValue[]): unknown;
+  get(named: Record<string, SqlValue>, ...params: SqlValue[]): unknown;
+  run(...params: SqlValue[]): { lastInsertRowid: number | bigint };
+  run(named: Record<string, SqlValue>, ...params: SqlValue[]): { lastInsertRowid: number | bigint };
+}
+
 const parseJson = <T,>(v: unknown, fallback: T): T => {
   if (typeof v !== 'string' || !v) return fallback;
   try {
@@ -175,11 +193,9 @@ const toDayNote = (r: Row): DayNote => ({
 
 export type Repo = ReturnType<typeof createRepo>;
 
-export function openDatabase(path: string): DatabaseSync {
-  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-  const db = new DatabaseSync(path);
+/** 建立資料表，並補上舊版資料庫缺少的欄位 */
+export function initDatabase<T extends SqlDatabase>(db: T): T {
   db.exec('PRAGMA foreign_keys = ON;');
-  if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
   const existing = new Set((db.prepare('PRAGMA table_info(employees)').all() as Row[]).map((r) => String(r.name)));
   for (const [name, type] of EMPLOYEE_COLUMNS) {
@@ -188,7 +204,7 @@ export function openDatabase(path: string): DatabaseSync {
   return db;
 }
 
-export function createRepo(db: DatabaseSync) {
+export function createRepo(db: SqlDatabase) {
   function tx<T>(fn: () => T): T {
     db.exec('BEGIN');
     try {

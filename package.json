@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "concurrently -k -n api,web -c blue,green \"tsx watch src/server/index.ts\" \"vite\"",
     "build": "vite build && esbuild src/server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server/index.js",
+    "build:pages": "vite build --mode pages",
     "start": "node --disable-warning=ExperimentalWarning dist/server/index.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
@@ -30,9 +31,11 @@
     "@types/node": "^22.20.8",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@types/sql.js": "^1.16.1",
     "@vitejs/plugin-react": "^6.3.1",
     "concurrently": "^10.1.0",
     "esbuild": "^0.28.2",
+    "sql.js": "^1.17.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",

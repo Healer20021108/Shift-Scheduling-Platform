@@ -5,6 +5,7 @@ import { api } from '../api';
 import { useApp } from '../context';
 import { Icon, Segmented, TimeSelect } from '../components/ui';
 import { AutoRulesEditor } from '../components/AutoRulesEditor';
+import { LocalDataCard } from '@local';
 
 const lines = (s: string) =>
   s
@@ -65,6 +66,8 @@ export function SettingsView() {
           </button>
         )}
       </div>
+
+      <LocalDataCard />
 
       <section className="card">
         <h2>門市</h2>

@@ -146,6 +146,24 @@ h3 {
   background: rgba(255, 255, 255, 0.18);
   color: #fff;
 }
+.local-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: #fff8e6;
+  border-bottom: 1px solid #f0dca8;
+  color: #6b4e00;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.local-notice > div {
+  flex: 1;
+}
+.local-notice-ios {
+  display: block;
+  margin-top: 2px;
+}
 .readonly-bar {
   background: #fff7e0;
   color: #7a5a00;

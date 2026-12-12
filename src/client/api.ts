@@ -13,6 +13,8 @@ import type {
   WeekMeta,
 } from '../shared/types';
 
+import { LOCAL_MODE, localRequest } from '@local';
+
 export type AutoPreview = AutoScheduleResult & { seed: number; mode: 'keep' | 'replace'; weekStart: string };
 
 const TOKEN_KEY = 'shift.token';
@@ -37,6 +39,17 @@ export function setUnauthorizedHandler(fn: () => void) {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (LOCAL_MODE) {
+    // 試用版：資料庫在瀏覽器裡（見 client/local）
+    let r: { status: number; data: unknown };
+    try {
+      r = await localRequest(method, path, body);
+    } catch (err) {
+      throw new ApiError(0, `資料庫無法開啟：${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (r.status >= 400) throw new ApiError(r.status, (r.data as { error?: string } | null)?.error ?? `發生錯誤（${r.status}）`);
+    return r.data as T;
+  }
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const token = tokenStore.get();

@@ -7,6 +7,7 @@ import { MonthView } from './views/MonthView';
 import { EmployeesView } from './views/EmployeesView';
 import { SettingsView } from './views/SettingsView';
 import { AutoView } from './views/AutoView';
+import { LocalNotice } from '@local';
 
 const NAV: { view: Route['view']; href: string; label: string; icon: string }[] = [
   { view: 'week', href: '#/week', label: '週班表', icon: 'week' },
@@ -37,7 +38,7 @@ export function App() {
     <div className="app">
       <header className="topbar no-print">
         <div className="brand">
-          <img src="/icon.svg" alt="" width={28} height={28} />
+          <img src={`${import.meta.env.BASE_URL}icon.svg`} alt="" width={28} height={28} />
           <span className="hide-sm">排班系統</span>
         </div>
         {stores.length > 1 ? (
@@ -73,6 +74,8 @@ export function App() {
             </button>
           ))}
       </header>
+
+      <LocalNotice />
 
       {authRequired && !canEdit && (
         <div className="readonly-bar no-print">目前為檢視模式，登入管理者後才能修改班表。</div>

@@ -2,7 +2,8 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createAuth } from './auth';
-import { createRepo, openDatabase } from './db';
+import { createRepo } from './db';
+import { openDatabase } from './sqlite';
 import { createRoutes, HttpError } from './routes';
 import { seedIfEmpty } from './seed';
 

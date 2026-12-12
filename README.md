@@ -62,6 +62,26 @@ npm run dev
 
 同一個 Wi-Fi 下的手機或平板，可以用 `http://電腦的IP:5173` 連進來。
 
+## 免費試用版（GitHub Pages）
+
+不需要伺服器的版本：資料存在每台裝置瀏覽器內建的資料庫（IndexedDB）裡，只要不清除這個網站的資料就會一直保留，沒有網路也能打開。適合自己在手機上試用。
+
+**第一次設定**
+
+1. 把存放庫改成公開：Settings → General → 最下方 Danger Zone → Change visibility。免費帳號的 GitHub Pages 只能用在公開的存放庫。程式碼裡沒有密碼，示範員工也是虛構的。
+2. Settings → Pages → Build and deployment，Source 選 **GitHub Actions**。
+3. 到 Actions 分頁，選「發布試用版（GitHub Pages）」→ Run workflow（之後每次推送到 `main` 會自動更新）。
+4. 完成後打開 `https://healer20021108.github.io/Shift-Scheduling-Platform/`。
+
+**要注意**
+
+- 每台裝置各有一份資料，不會同步，別人打開同一個網址只會看到示範資料，看不到你的班表。
+- 沒有登入密碼，因為只有自己用。
+- iPhone：請先按「分享 → 加入主畫面」，之後都從主畫面打開。Safari 可能會清除太久沒打開的網站資料，從主畫面打開比較不會被清除；另外 Safari 和主畫面的資料是分開的，在 Safari 裡輸入的資料不會帶到主畫面。
+- 請定期到「設定 → 資料與備份」下載備份。備份檔和正式版的 `schedule.db` 格式相同，之後改用正式版時，把它放到 `DATA_DIR/schedule.db` 就能沿用。
+
+自己建置試用版：`npm run build:pages`，輸出在 `dist/pages`。
+
 ## 正式使用
 
 ```bash
@@ -125,6 +145,7 @@ src/
   server/   Express API、SQLite 資料庫（node:sqlite）、登入、示範資料
   client/   React 前端
     views/       週班表、月班表、自動排班、員工、設定
+    local/       試用版：在瀏覽器裡執行同一份 API（sql.js + IndexedDB + Web Worker）
     components/  排班編輯視窗、班表格子等
 tests/      Vitest 測試
 ```
