@@ -168,3 +168,28 @@ export function useSwipe(
     };
   }, [ref, enabled]);
 }
+
+/** 有未儲存的修改時，離開頁面或點其他頁面前先確認 */
+export function useLeaveGuard(active: boolean, message = '修改尚未儲存，確定要離開？') {
+  useEffect(() => {
+    if (!active) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    const onClick = (e: MouseEvent) => {
+      const link = e.target instanceof Element ? e.target.closest('a[href^="#"]') : null;
+      if (!link || link.getAttribute('href') === window.location.hash) return;
+      if (!window.confirm(message)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    document.addEventListener('click', onClick, true);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      document.removeEventListener('click', onClick, true);
+    };
+  }, [active, message]);
+}
