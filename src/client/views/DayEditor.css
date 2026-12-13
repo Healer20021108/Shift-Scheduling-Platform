@@ -1,0 +1,435 @@
+/* 自動排班預覽：單日調整 */
+.de {
+  display: grid;
+  gap: 12px;
+}
+.de-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 換天 */
+.de-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.de-days button {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  padding: 6px 2px;
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 700;
+  cursor: pointer;
+}
+.de-days button small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.de-days button.active {
+  background: var(--navy);
+  border-color: var(--navy);
+  color: #fff;
+}
+.de-days button.active small {
+  color: #d5deea;
+}
+.de-days button.has-error::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--red);
+}
+.de-days button.edited {
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
+/* 人力 */
+.de-coverage .coverage-mini {
+  height: 40px;
+  padding: 0;
+}
+.de-coverage .coverage-mini span.over {
+  background: #c7d6ea;
+}
+.de-ok {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ok);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.de-h {
+  font-size: 14px;
+  margin: 4px 0 0;
+}
+
+/* 這天的班 */
+.de-shifts,
+.de-cand-list,
+.de-issues,
+.de-notes,
+.de-unavailable ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.de-shifts {
+  display: grid;
+  gap: 8px;
+}
+.de-shift {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.1fr) minmax(220px, 1.4fr) auto;
+  grid-template-areas:
+    'who time actions'
+    'bar bar bar'
+    'issues issues issues'
+    'cands cands cands';
+  align-items: center;
+  gap: 6px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.de-shift.focus {
+  border-color: var(--navy-2);
+  box-shadow: 0 0 0 2px #d8e3f3;
+}
+.de-shift.replacing {
+  border-color: var(--navy);
+  background: #f7f9fc;
+}
+.de-who {
+  grid-area: who;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.de-load {
+  flex-basis: 100%;
+  font-size: 12px;
+}
+.de-time {
+  grid-area: time;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.de-time select {
+  width: auto;
+  min-width: 84px;
+}
+.de-time.fixed span {
+  font-weight: 700;
+}
+.de-actions {
+  grid-area: actions;
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.de-shift > .de-bar {
+  grid-area: bar;
+}
+.de-issues {
+  grid-area: issues;
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.de-issues .error,
+.de-notes .warn {
+  color: var(--red);
+}
+.de-issues .warn {
+  color: var(--warn);
+}
+.de-shift > .de-cands {
+  grid-area: cands;
+}
+
+/* 時間軸 */
+.de-bar {
+  position: relative;
+  height: 10px;
+  border-radius: 5px;
+  background: #edf1f6;
+  overflow: hidden;
+}
+.de-bar span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 5px;
+}
+.de-bar .de-span {
+  background: var(--navy-2);
+}
+.de-bar .de-window {
+  background: #9edbb0;
+}
+.de-bar .de-target {
+  border: 2px solid var(--navy);
+  background: transparent;
+}
+
+/* 換成誰 / 排給誰 */
+.de-add {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--navy);
+  border-radius: var(--radius);
+  background: #f7f9fc;
+}
+.de-add-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.de-add-head select {
+  width: auto;
+  min-width: 84px;
+}
+.de-add-btn {
+  justify-self: start;
+}
+.de-cands {
+  display: grid;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-strong);
+}
+.de-cands-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 13px;
+}
+.de-cand-list {
+  display: grid;
+  gap: 6px;
+}
+.de-cand {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(0, 1.6fr) auto;
+  grid-template-areas:
+    'who time choose'
+    'bar bar choose'
+    'notes notes notes';
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.de-cand.focus {
+  border-color: var(--navy-2);
+  box-shadow: 0 0 0 2px #d8e3f3;
+}
+.de-cand .de-bar {
+  grid-area: bar;
+}
+.de-cand-time {
+  grid-area: time;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.chip-fit {
+  background: #e1f5e6;
+  color: var(--ok);
+}
+.chip-part {
+  background: #fff1dc;
+  color: #a35c00;
+}
+.de-notes {
+  grid-area: notes;
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.de-choose {
+  grid-area: choose;
+  display: grid;
+  justify-items: center;
+  line-height: 1.2;
+  gap: 1px;
+}
+.de-choose small {
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+.de-unavailable {
+  font-size: 13px;
+}
+.de-unavailable summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+.de-unavailable ul {
+  display: grid;
+  gap: 4px;
+  padding: 4px 0 0 4px;
+  color: var(--muted);
+}
+.de-unavailable b {
+  color: var(--text);
+}
+
+/* 預覽表：可以點的日期與格子 */
+.preview-day-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+.preview-day-bar .label {
+  font-weight: 700;
+  margin-right: 2px;
+}
+.preview-day-bar button {
+  position: relative;
+  min-width: 44px;
+  min-height: 36px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-weight: 700;
+  color: var(--navy);
+  cursor: pointer;
+}
+.preview-day-bar button.edited {
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+.preview-day-bar button.has-error::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--red);
+}
+.preview-table th .th-edit {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.preview-table td.pv-click {
+  cursor: pointer;
+}
+.pv-cell small.pv-edited {
+  color: #a35c00;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .de-days button:not(.active):hover,
+  .preview-day-bar button:hover {
+    border-color: var(--navy-2);
+    background: #f2f6fb;
+  }
+  .de-cand:hover {
+    border-color: var(--border-strong);
+    background: #fafbfd;
+  }
+  .preview-table th .th-edit:hover .th-day::after {
+    content: ' ✎';
+    font-size: 11px;
+  }
+  .preview-table td.pv-click:hover {
+    outline: 2px solid var(--navy-2);
+    outline-offset: -2px;
+  }
+}
+
+/* 手機：上下排列 */
+@media (max-width: 720px) {
+  .de-days button {
+    padding: 4px 0;
+  }
+  .de-days button small {
+    font-size: 10px;
+  }
+  .de-shift {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'who' 'time' 'bar' 'actions' 'issues' 'cands';
+  }
+  .de-actions {
+    justify-content: stretch;
+  }
+  .de-actions .btn {
+    flex: 1;
+  }
+  .de-cand {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'who' 'time' 'bar' 'notes' 'choose';
+  }
+  .de-choose {
+    width: 100%;
+  }
+}
+.pc-day.pv-changed {
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
+@media (max-width: 720px) {
+  .preview-day-bar {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+  .preview-day-bar .label,
+  .preview-day-bar .muted {
+    grid-column: 1 / -1;
+  }
+  .preview-day-bar button {
+    min-width: 0;
+    min-height: 40px;
+    padding: 2px 0;
+  }
+}

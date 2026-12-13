@@ -1,8 +1,9 @@
 import { Router, type Request } from 'express';
 import { settingsError } from '../shared/settings';
-import { autoBreak, laborMetrics, summarizeDay } from '../shared/calc';
+import { autoBreak } from '../shared/calc';
 import { autoSchedule, isPlain, type ProposedShift } from '../shared/autoschedule';
-import { addDays, diffDays, isValidDate, isValidMonth, monthDates, weekDates, weekdayIndex } from '../shared/dates';
+import { previewTotals } from '../shared/dayEdit';
+import { addDays, diffDays, isValidDate, isValidMonth, monthDates, weekdayIndex } from '../shared/dates';
 import {
   normalizeSettings,
   type AutoRules,
@@ -525,13 +526,9 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): R
     const inputs = scheduleInputs(s, weekStart);
     const revision = scheduleRevision(inputs);
     const result = autoSchedule({ ...inputs, employees: inputs.employees.filter((e) => e.active), mode, seed, timeLimitMs: 1500 });
-    const dates = weekDates(weekStart);
-    const replaced = new Set(result.replacedIds);
-    const projected = inputs.entries.filter((e) => dates.includes(e.date) && !replaced.has(e.id));
-    for (const shift of result.shifts) projected.push({ ...newShift(s.id, shift), id: -1 });
-    const metrics = laborMetrics(inputs.revenue, projected, inputs.employees, s.settings);
-    const dayHours = dates.map((date) => summarizeDay(date, projected, s.settings).scheduledHours);
-    res.json({ ...result, seed, mode, weekStart, revision, metrics, dayHours });
+    const totals = previewTotals(inputs, result.shifts, result.replacedIds);
+    // context：前端單日調整時，用同一份資料即時檢查，不必再問伺服器
+    res.json({ ...result, ...totals, seed, mode, weekStart, revision, context: inputs });
   });
 
   /** 套用建議班表 */

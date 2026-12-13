@@ -1,5 +1,6 @@
 import type { LaborMetrics } from '../shared/calc';
 import type { AutoScheduleResult } from '../shared/autoschedule';
+import type { ScheduleContext } from '../shared/dayEdit';
 import type {
   Availability,
   AvailabilityKind,
@@ -24,6 +25,10 @@ export type AutoPreview = AutoScheduleResult & {
   revision: string;
   metrics: LaborMetrics;
   dayHours: number[];
+  /** 產生預覽用的資料，單日調整時在前端即時檢查 */
+  context: ScheduleContext;
+  /** 前端：單日調整過的天（日期） */
+  editedDays?: string[];
 };
 
 const TOKEN_KEY = 'shift.token';

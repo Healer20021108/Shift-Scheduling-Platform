@@ -14,7 +14,7 @@
  */
 import { autoBreak, entryHours, isInStore, isWorking, MAX_CONSECUTIVE_DAYS, MIN_REST_HOURS, staffingDemand, staffingStep } from './calc';
 import { diffDays, weekDates } from './dates';
-import { formatTime } from './time';
+import { formatHours, formatTime } from './time';
 import {
   ALL_DAY,
   type AutoRules,
@@ -42,6 +42,11 @@ export interface AutoScheduleInput {
   /** keep：保留本週已排的班，只排空白；replace：重排本週一般班（保留畫休、外派、訓練、支援人員） */
   mode: 'keep' | 'replace';
   seed?: number;
+  /**
+   * 只檢查、不排班：用在手動調整過的建議班表。
+   * 呼叫端把建議的班當成 id 為負數的班放進 entries，這裡只重新計算提醒與統計。
+   */
+  evaluateOnly?: boolean;
   timeLimitMs?: number;
   maxIterations?: number;
 }
@@ -151,6 +156,8 @@ interface Shift {
   h: number;
   /** 是否算入本店人力 */
   inStore: boolean;
+  /** 手動調整的建議班（evaluateOnly），提醒文字用「這個班」而不是「保留班」 */
+  proposed?: boolean;
 }
 
 interface Cand {
@@ -334,7 +341,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     }
     const s = entry.start as number;
     const e = entry.end as number;
-    fixed[i][d] = { s, e, h: entryHours(entry, settings), inStore: coverage };
+    fixed[i][d] = { s, e, h: entryHours(entry, settings), inStore: coverage, proposed: entry.id < 0 };
     if (coverage) addFixedCoverage(d, entry, emps[i]);
   }
 
@@ -887,7 +894,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
   const T0 = 25;
   const T1 = 0.2;
   let iterations = 0;
-  if (cells.length) {
+  if (cells.length && !input.evaluateOnly) {
     for (;;) {
       const progress = Number.isFinite(maxIter) ? iterations / maxIter : (Date.now() - started) / timeLimit;
       if (progress >= 1 || Date.now() - started > timeLimit) break;
@@ -1054,7 +1061,14 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
 
   function checkFixed(info: EmpInfo, i: number, d: number, sh: Shift) {
     const day = days[d];
-    const issue = (message: string) => issues.push({ level: 'error', date: day.date, employeeId: info.emp.id, message });
+    const issue = (message: string, level: AutoIssue['level'] = 'error') =>
+      issues.push({ level, date: day.date, employeeId: info.emp.id, message: message.replace('保留班', sh.proposed ? '這個班' : '保留班') });
+    if (sh.proposed) {
+      const span = sh.e - sh.s;
+      if (span < rules.minShiftHours - 1e-9 || span > rules.maxShiftHours + 1e-9) {
+        issue(`這個班 ${formatHours(span)} 小時，不在每班 ${rules.minShiftHours}–${rules.maxShiftHours} 小時內`, 'warn');
+      }
+    }
     const window = windowFor(info, day);
     if (info.emp.hireDate && day.date < info.emp.hireDate) issue('保留班早於到職日');
     else if (!window || sh.s < window.start || sh.e > window.end) issue('保留班不在可上班時間內');
