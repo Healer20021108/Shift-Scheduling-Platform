@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useApp } from '../context';
 import { useIsPhone, useLeaveGuard } from '../hooks';
 import { Icon } from '../components/ui';
+import { PositionSelect } from '../components/PositionSelect';
 import './EmployeesBulkEdit.css';
 import {
   FIELD_LABEL,
@@ -164,11 +165,6 @@ export function EmployeesBulkEdit({ employees, onDone }: { employees: Employee[]
       ) : (
         <BulkTable states={states} picked={picked} onPick={togglePick} {...fieldProps} />
       )}
-      <datalist id="bulk-positions">
-        {settings.positions.map((p) => (
-          <option key={p} value={p} />
-        ))}
-      </datalist>
     </div>
   );
 }
@@ -198,17 +194,15 @@ function TextInput({
   placeholder,
   inputMode,
   type,
-  list,
   label,
 }: {
   row: BulkRow;
-  field: 'nameZh' | 'nameEn' | 'code' | 'position' | 'hireDate' | 'wage' | 'minH' | 'maxH' | 'maxD';
+  field: 'nameZh' | 'nameEn' | 'code' | 'hireDate' | 'wage' | 'minH' | 'maxH' | 'maxD';
   state: RowState;
   update: FieldProps['update'];
   placeholder?: string;
   inputMode?: 'numeric' | 'decimal';
   type?: 'date';
-  list?: string;
   label?: string;
 }) {
   const error = state.errors[field];
@@ -220,11 +214,23 @@ function TextInput({
       onChange={(e) => update(row.id, { [field]: e.target.value })}
       placeholder={placeholder}
       inputMode={inputMode}
-      list={list}
       maxLength={type ? undefined : 30}
       aria-label={label ?? `${displayName(row)} ${FIELD_LABEL[field]}`}
       aria-invalid={!!error}
       title={error}
+    />
+  );
+}
+
+function PositionCell({ state, positions, update }: { state: RowState; positions: string[]; update: FieldProps['update'] }) {
+  const { row } = state;
+  return (
+    <PositionSelect
+      className={`bf-position${state.changed.includes('position') ? ' is-changed' : ''}`}
+      value={row.position}
+      positions={positions}
+      onChange={(position) => update(row.id, { position })}
+      ariaLabel={`${displayName(row)} 職級`}
     />
   );
 }
@@ -342,7 +348,7 @@ function BulkTable({
                 {cell('minH', <TextInput row={row} field="minH" state={s} update={update} placeholder={ph.minH} inputMode="decimal" />)}
                 {cell('maxH', <TextInput row={row} field="maxH" state={s} update={update} placeholder={ph.maxH} inputMode="decimal" />)}
                 {cell('maxD', <TextInput row={row} field="maxD" state={s} update={update} placeholder={ph.maxD} inputMode="numeric" />)}
-                {cell('position', <TextInput row={row} field="position" state={s} update={update} list="bulk-positions" />)}
+                {cell('position', <PositionCell state={s} positions={settings.positions} update={update} />)}
                 {cell('wage', <TextInput row={row} field="wage" state={s} update={update} placeholder="選填" inputMode="decimal" />)}
                 {cell('code', <TextInput row={row} field="code" state={s} update={update} />)}
                 {cell('hireDate', <TextInput row={row} field="hireDate" state={s} update={update} type="date" />)}
@@ -415,7 +421,7 @@ function BulkCard({
         <div className="bc-other">
           {label('nameZh', <TextInput row={row} field="nameZh" state={state} update={update} />)}
           {label('nameEn', <TextInput row={row} field="nameEn" state={state} update={update} />)}
-          {label('position', <TextInput row={row} field="position" state={state} update={update} list="bulk-positions" />)}
+          {label('position', <PositionCell state={state} positions={settings.positions} update={update} />)}
           {label('wage', <TextInput row={row} field="wage" state={state} update={update} placeholder="選填" inputMode="decimal" />)}
           {label('code', <TextInput row={row} field="code" state={state} update={update} />)}
           {label('hireDate', <TextInput row={row} field="hireDate" state={state} update={update} type="date" />)}
@@ -459,7 +465,8 @@ function BatchApply({
   useEffect(() => {
     if (!skills.includes(skill)) setSkill(skills[0] ?? '');
   }, [skills, skill]);
-  useEffect(() => setText(''), [field]);
+  // 換成「職級」時預設選第一個職級，其他欄位清空
+  useEffect(() => setText(field === 'position' ? (positions[0] ?? '') : ''), [field, positions]);
 
   const numeric = field === 'minH' || field === 'maxH' || field === 'maxD' || field === 'wage';
   const textError =
@@ -515,13 +522,14 @@ function BatchApply({
             </option>
           ))}
         </select>
+      ) : field === 'position' ? (
+        <PositionSelect value={text} positions={positions} onChange={setText} ariaLabel="職級" allowEmpty />
       ) : (
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
           inputMode={numeric ? (field === 'maxD' ? 'numeric' : 'decimal') : undefined}
-          list={field === 'position' ? 'bulk-positions' : undefined}
-          placeholder={field === 'position' ? '職級' : field === 'wage' ? '留空 = 不填' : '留空 = 門市預設'}
+          placeholder={field === 'wage' ? '留空 = 不填' : '留空 = 門市預設'}
           aria-label="要套用的值"
           aria-invalid={!!textError}
           title={textError || undefined}
@@ -530,7 +538,6 @@ function BatchApply({
       <button className="btn small primary" type="submit" disabled={disabled || !!textError || noSkill}>
         套用到已選
       </button>
-      {positions.length === 0 && field === 'position' && <span className="hint">可在「設定」新增職級。</span>}
     </form>
   );
 }

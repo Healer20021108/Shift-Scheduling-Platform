@@ -5,6 +5,7 @@ import { api } from '../api';
 import { useApp } from '../context';
 import { navigate } from '../hooks';
 import { Empty, Icon, Modal } from '../components/ui';
+import { PositionSelect } from '../components/PositionSelect';
 import { employeeInputs } from './employeeInputs';
 import { EmployeesBulkEdit } from './EmployeesBulkEdit';
 
@@ -380,20 +381,14 @@ function EmployeeForm({ draft, positions, onClose, onSaved }: { draft: Draft; po
               </label>
               <label className="field grow">
                 <span>職級</span>
-                <input
+                <PositionSelect
                   value={position}
-                  onChange={(e) => {
+                  positions={positions}
+                  onChange={(v) => {
                     setPositionEdited(true);
-                    set('position', e.target.value);
+                    set('position', v);
                   }}
-                  list="position-list"
-                  maxLength={30}
                 />
-                <datalist id="position-list">
-                  {positions.map((p) => (
-                    <option key={p} value={p} />
-                  ))}
-                </datalist>
               </label>
             </div>
             <div className="field-row">
