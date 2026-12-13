@@ -205,7 +205,21 @@ export function DayEditor({
           </div>
         )}
 
-        <h3 className="de-h">這天的班（{working.length} 人）</h3>
+        <div className="de-h-row">
+          <h3 className="de-h">這天的班（{working.length} 人）</h3>
+          {working.length > 0 && (
+            <ul className="de-legend" aria-label="時間軸說明">
+              <li>
+                <i className="lg-span" />
+                上班時間
+              </li>
+              <li>
+                <i className="lg-day" />
+                這天要排人的時段
+              </li>
+            </ul>
+          )}
+        </div>
         <ul className="de-shifts">
           {working.map((o) => {
             const sh = o.shift!;
@@ -406,12 +420,29 @@ function Candidates({
           {picking.mode === 'replace' ? '換成誰？' : '排給誰？'}
           <small className="muted">
             {' '}
-            {formatTime(target.start, fmt)}–{formatTime(target.end, fmt)}（{formatHours(hours)} 小時）· 綠色是每個人可以的時間
+            {formatTime(target.start, fmt)}–{formatTime(target.end, fmt)}（{formatHours(hours)} 小時）
           </small>
         </span>
         <button type="button" className="link-btn" onClick={onCancel}>
           取消
         </button>
+      </div>
+      <div className="de-legend-box">
+        <ul className="de-legend" aria-label="時間軸說明">
+          <li>
+            <i className="lg-target" />
+            要排的班 {formatTime(target.start, fmt)}–{formatTime(target.end, fmt)}
+          </li>
+          <li>
+            <i className="lg-window" />
+            這個人可以上班的時間
+          </li>
+          <li>
+            <i className="lg-day" />
+            這天要排人的時段
+          </li>
+        </ul>
+        <p>綠色蓋滿外框＝整個班都可以；外框裡沒有綠色的部分是他不能上的時間，按「{picking.mode === 'replace' ? '換成' : '排'}」只會排他可以的那段。</p>
       </div>
       {focusOff && (
         <p className="de-focus-off" role="status">
