@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { formatTime, timeOptions, type TimeFormat } from '../../shared/time';
 
 const PATHS: Record<string, string> = {
@@ -66,9 +66,11 @@ export function Modal({
       document.body.style.overflow = prev;
     };
   }, [onClose]);
+  useSheetDrag(ref, onClose);
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`modal${wide ? ' modal-wide' : ''}`} role="dialog" aria-modal="true" tabIndex={-1} ref={ref}>
+        <div className="sheet-handle" aria-hidden="true" />
         <div className="modal-head">
           <h2>{title}</h2>
           <button className="icon-btn" onClick={onClose} aria-label="關閉">
@@ -80,6 +82,60 @@ export function Modal({
       </div>
     </div>
   );
+}
+
+/**
+ * 手機底部面板：按住標題列往下拉可以關閉，和原生 App 的面板一樣。
+ * 只從標題列開始拖曳，內容區照常捲動。
+ */
+function useSheetDrag(ref: RefObject<HTMLDivElement | null>, onClose: () => void) {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const sheet = ref.current;
+    if (!sheet || !window.matchMedia('(max-width: 719px)').matches) return;
+    let startY: number | null = null;
+    let startT = 0;
+    let dy = 0;
+    const grabbable = (t: EventTarget | null) =>
+      t instanceof Element && !!t.closest('.sheet-handle, .modal-head') && !t.closest('button, a, input, select');
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1 || !grabbable(e.target)) return;
+      startY = e.touches[0].clientY;
+      startT = e.timeStamp;
+      dy = 0;
+      sheet.style.transition = '';
+    };
+    const onMove = (e: TouchEvent) => {
+      if (startY === null) return;
+      dy = Math.max(0, e.touches[0].clientY - startY);
+      e.preventDefault();
+      sheet.style.transform = `translateY(${dy}px)`;
+    };
+    const onEnd = (e: TouchEvent) => {
+      if (startY === null) return;
+      const fling = dy > 30 && e.timeStamp - startT < 220;
+      startY = null;
+      if (dy > Math.min(140, sheet.offsetHeight * 0.3) || fling) {
+        sheet.style.transition = 'transform 0.15s ease-in';
+        sheet.style.transform = 'translateY(100%)';
+        window.setTimeout(() => close.current(), 140);
+      } else {
+        sheet.style.transition = 'transform 0.18s ease-out';
+        sheet.style.transform = '';
+      }
+    };
+    sheet.addEventListener('touchstart', onStart, { passive: true });
+    sheet.addEventListener('touchmove', onMove, { passive: false });
+    sheet.addEventListener('touchend', onEnd);
+    sheet.addEventListener('touchcancel', onEnd);
+    return () => {
+      sheet.removeEventListener('touchstart', onStart);
+      sheet.removeEventListener('touchmove', onMove);
+      sheet.removeEventListener('touchend', onEnd);
+      sheet.removeEventListener('touchcancel', onEnd);
+    };
+  }, [ref]);
 }
 
 export function TimeSelect({

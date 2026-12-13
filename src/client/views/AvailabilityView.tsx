@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { effectiveAvailability } from '../../shared/autoschedule';
 import { fullName, isWorking, shortName } from '../../shared/calc';
 import { WEEKDAY_ZH, addMonths, isValidMonth, isWeekend, monthDates, monthOf, shortDate, todayLocal, weekdayIndex } from '../../shared/dates';
@@ -6,7 +6,7 @@ import { formatTime } from '../../shared/time';
 import type { Availability, DayAvailability, Entry, SpecialDay } from '../../shared/types';
 import { api } from '../api';
 import { useApp } from '../context';
-import { navigate } from '../hooks';
+import { navigate, usePeriodKeys, useSwipe } from '../hooks';
 import { AvailabilityInput, availabilityText, commonAvailability, conflictsWithShift, invalidWindow } from '../components/availability';
 import { OFF_LABEL } from '../components/shift';
 import { SpecialBadge } from '../components/specialDays';
@@ -32,6 +32,10 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
   const [savedDays, setSavedDays] = useState(0);
   const [failed, setFailed] = useState(false);
   const reqId = useRef(0);
+  const calRef = useRef<HTMLDivElement>(null);
+  // 滑鼠拖曳選取：起點、拖曳前的選取、加入或移除
+  const drag = useRef<{ anchor: string; base: string[]; add: boolean; moved: boolean } | null>(null);
+  const suppressClick = useRef(false);
 
   const load = useCallback(async () => {
     const id = ++reqId.current;
@@ -71,6 +75,10 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
     };
   }, [avail, entries, specials, emp]);
 
+  const navTo = (offset: number) => emp && go(emp.id, addMonths(m, offset));
+  usePeriodKeys({ prev: () => navTo(-1), next: () => navTo(1), today: () => emp && go(emp.id, monthOf(today)) });
+  useSwipe(calRef, { prev: () => navTo(-1), next: () => navTo(1) }, !!view && !!emp);
+
   if (!emp) {
     return (
       <div className="page narrow">
@@ -82,13 +90,37 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
   }
 
   const editable = canEdit && emp.active;
-  const toggleDays = (days: string[]) => {
-    const removing = days.every((d) => selected.includes(d));
-    const next = removing ? selected.filter((d) => !days.includes(d)) : [...new Set([...selected, ...days])].sort();
+  const select = (next: string[]) => {
     setFailed(false);
     setSavedDays(0);
     if (!next.length) setOverride(null);
     setSelected(next);
+  };
+  const toggleDays = (days: string[]) => {
+    const removing = days.every((d) => selected.includes(d));
+    select(removing ? selected.filter((d) => !days.includes(d)) : [...new Set([...selected, ...days])].sort());
+  };
+  // 電腦：按住滑鼠拖過多天，一次選取（或取消）整段日期
+  const dayAt = (t: EventTarget | null) => (t instanceof Element ? (t.closest('[data-date]') as HTMLElement | null)?.dataset.date : undefined);
+  const onPointerDown = (e: ReactPointerEvent) => {
+    const d = dayAt(e.target);
+    suppressClick.current = false;
+    if (e.pointerType !== 'mouse' || e.button !== 0 || !d || !editable || busy) return;
+    drag.current = { anchor: d, base: selected, add: !selected.includes(d), moved: false };
+  };
+  const onPointerOver = (e: ReactPointerEvent) => {
+    const g = drag.current;
+    const d = dayAt(e.target);
+    if (!g || !d || !(e.buttons & 1)) return;
+    if (d === g.anchor && !g.moved) return;
+    g.moved = true;
+    const [a, b] = g.anchor < d ? [g.anchor, d] : [d, g.anchor];
+    const range = dates.filter((x) => x >= a && x <= b);
+    select(g.add ? [...new Set([...g.base, ...range])].sort() : g.base.filter((x) => !range.includes(x)));
+  };
+  const endDrag = () => {
+    if (drag.current?.moved) suppressClick.current = true;
+    drag.current = null;
   };
   const future = dates.filter((d) => d >= today);
   const groups = [
@@ -99,6 +131,13 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
   const current = view && commonAvailability(selected.map((d) => effectiveAvailability(emp.id, d, view.mine)));
   const value = override ?? current;
   const dirty = editable && selected.length > 0 && !!override && (!current || !commonAvailability([current, override]));
+  function leave(target: string) {
+    if (busy || (dirty && !window.confirm('可上班時間尚未儲存，確定放棄變更並離開？'))) return;
+    navigate(target);
+  }
+  function go(empId: number, month: string) {
+    leave(`#/calendar/${empId}/${month}`);
+  }
   const canSave = dirty && !busy && !!value && !invalidWindow(value);
   function saveStatus() {
     if (!editable) return '僅供檢視';
@@ -110,11 +149,6 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
     return savedDays ? `已儲存 ${savedDays} 天` : '請先選日期';
   }
 
-  function leave(target: string) {
-    if (busy || (dirty && !window.confirm('可上班時間尚未儲存，確定放棄變更並離開？'))) return;
-    navigate(target);
-  }
-  const go = (empId: number, month: string) => leave(`#/calendar/${empId}/${month}`);
   const conflicts = value && !invalidWindow(value) ? selected.filter((d) => conflictsWithShift(value, view?.entryOf.get(d))) : [];
 
   async function apply(exit: boolean) {
@@ -156,13 +190,13 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
       </div>
       <div className="toolbar">
         <div className="nav-group">
-          <button className="icon-btn" disabled={busy} onClick={() => go(emp.id, addMonths(m, -1))} aria-label="上個月">
+          <button className="icon-btn" disabled={busy} onClick={() => go(emp.id, addMonths(m, -1))} aria-label="上個月" title="上個月（←）">
             <Icon name="left" />
           </button>
           <h1 className="period">
             {y} 年 {mo} 月
           </h1>
-          <button className="icon-btn" disabled={busy} onClick={() => go(emp.id, addMonths(m, 1))} aria-label="下個月">
+          <button className="icon-btn" disabled={busy} onClick={() => go(emp.id, addMonths(m, 1))} aria-label="下個月" title="下個月（→）">
             <Icon name="right" />
           </button>
         </div>
@@ -182,7 +216,14 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
             {!emp.active
               ? '員工已停用，重新啟用後才能修改。'
               : editable
-                ? '先選日期，再選可上班時段並按「儲存」。可多選，點星期可整月選取。未填視為全天可，休假優先。'
+                ? (
+                    <>
+                      先選日期，再選可上班時段並按「儲存」。可多選，點星期可整月選取。
+                      <span className="hover-only">按住滑鼠拖過多天可一次選取。</span>
+                      <span className="touch-only">左右滑動月曆可換月。</span>
+                      未填視為全天可，休假優先。
+                    </>
+                  )
                 : '沒填的日子代表全天都可以。登入管理者後才能修改。'}
           </p>
         </div>
@@ -215,7 +256,14 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
       {!view ? (
         <div className="loading">載入中…</div>
       ) : (
-        <div className="calendar av-calendar">
+        <div
+          className="calendar av-calendar"
+          ref={calRef}
+          onPointerDown={onPointerDown}
+          onPointerOver={onPointerOver}
+          onPointerUp={endDrag}
+          onPointerLeave={(e) => !(e.buttons & 1) && endDrag()}
+        >
           {WEEKDAY_ZH.map((w, i) => (
             <button
               key={w}
@@ -249,7 +297,17 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
               .filter(Boolean)
               .join(' ');
             return (
-              <button key={d} className={cls} disabled={!editable || busy} onClick={() => toggleDays([d])} aria-pressed={selected.includes(d)}>
+              <button
+                key={d}
+                data-date={d}
+                className={cls}
+                disabled={!editable || busy}
+                onClick={() => {
+                  if (suppressClick.current) suppressClick.current = false;
+                  else toggleDays([d]);
+                }}
+                aria-pressed={selected.includes(d)}
+              >
                 <div className="cal-top">
                   <span className="cal-num">{Number(d.slice(8))}</span>
                   {selected.includes(d) && <Icon name="check" size={14} />}

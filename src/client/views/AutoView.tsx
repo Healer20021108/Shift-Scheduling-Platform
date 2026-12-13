@@ -385,7 +385,7 @@ function AvailabilityGrid({
 
   return (
     <div className="table-wrap flat">
-      <table className="week-table av-table">
+      <table className="week-table av-table hover-grid">
         <thead>
           <tr>
             <th className="sticky-col corner">員工</th>
@@ -638,7 +638,7 @@ function PreviewPanel({
         </ul>
       ) : (
         <div className="table-wrap flat">
-          <table className="week-table preview-table">
+          <table className="week-table preview-table hover-grid">
             <thead>
               <tr>
                 <th className="sticky-col corner">員工</th>
