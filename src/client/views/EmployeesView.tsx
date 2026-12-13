@@ -112,7 +112,7 @@ export function EmployeesView({ startAdding = false }: { startAdding?: boolean }
               <p className="hint">預設每天都能上班。有休假或時段限制時，再填「可上班月曆」。</p>
               {activeCount > 0 && (
                 <a className="btn small" href="#/auto">
-                  <Icon name="spark" size={15} /> 前往自動排班
+                  <Icon name="plan" size={15} /> 前往排班
                 </a>
               )}
             </>

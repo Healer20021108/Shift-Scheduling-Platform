@@ -335,7 +335,8 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
       blocked[i][d] = true;
       continue;
     }
-    if (mode === 'replace' && isPlain(entry)) {
+    // id 為負數的是使用者自己排、還沒儲存的班，不會被取代
+    if (mode === 'replace' && isPlain(entry) && entry.id > 0) {
       replacedIds.push(entry.id);
       continue;
     }

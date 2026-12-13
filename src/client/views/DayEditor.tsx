@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AutoEmployeeStat, ProposedShift } from '../../shared/autoschedule';
+import type { AutoEmployeeStat, AutoIssue, ProposedShift } from '../../shared/autoschedule';
 import { coverage, shortName } from '../../shared/calc';
 import { WEEKDAY_ZH, shortDate, weekdayIndex } from '../../shared/dates';
-import { dayOptions, firstGap, fitShift, projectEntries, shiftHours, type DayOption } from '../../shared/dayEdit';
+import { dayOptions, firstGap, fitShift, projectEntries, shiftHours, type DayAction, type DayOption, type ScheduleContext } from '../../shared/dayEdit';
 import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
-import type { AutoPreview } from '../api';
 import { PreferenceChip } from '../components/shiftPreference';
 import { Icon, Modal, TimeSelect } from '../components/ui';
 import './DayEditor.css';
@@ -12,38 +11,63 @@ import './DayEditor.css';
 /** replace：換掉某人的班；add：加一個班 */
 type Picking = { mode: 'replace'; employeeId: number; start: number; end: number } | { mode: 'add'; start: number; end: number };
 
+/** 單日調整需要的資料：排班頁的草稿或週班表 */
+export interface DayEditorData {
+  ctx: ScheduleContext;
+  /** 可以調整的班 */
+  shifts: ProposedShift[];
+  /** 被這些班取代、不再算入的原班 id */
+  replacedIds: number[];
+  issues: AutoIssue[];
+  stats: AutoEmployeeStat[];
+  /** 調整過的日子 */
+  editedDays?: string[];
+}
+
 /**
- * 自動排班預覽的單日調整：改某人的上班時間、換人、移除或加一個班。
+ * 單日調整：改某人的上班時間、換人、移除或加一個班。
  * 每次修改都會立刻重新檢查整週（人力缺口、工時、休息間隔），換人時即時列出其他人可以的時間。
+ * 排班頁與週班表共用；排班頁改的是草稿，週班表則直接存檔。
  */
 export function DayEditor({
-  preview,
+  data,
   dates,
   date,
   focus,
+  replace = false,
   fmt,
   edited,
+  busy = false,
+  hint,
+  fixedHint,
   onDate,
-  onChange,
+  onAction,
   onReset,
   onClose,
 }: {
-  preview: AutoPreview;
+  data: DayEditorData;
   dates: string[];
   date: string;
-  /** 從預覽表點進來的員工 */
+  /** 點進來的員工 */
   focus: number | null;
+  /** 直接打開 focus 這位的換人清單 */
+  replace?: boolean;
   fmt: TimeFormat;
-  /** 這天手動調整過 */
+  /** 這天調整過（顯示「復原這天」） */
   edited: boolean;
+  /** 存檔中，暫時不能再改 */
+  busy?: boolean;
+  /** 畫面上方的說明 */
+  hint?: string;
+  /** 不能在這裡改的班（外派、訓練、原本的班）要到哪裡改 */
+  fixedHint: string;
   onDate: (date: string) => void;
-  onChange: (shifts: ProposedShift[]) => void;
-  onReset: () => void;
+  onAction: (action: DayAction) => void;
+  onReset?: () => void;
   onClose: () => void;
 }) {
-  const ctx = preview.context;
+  const { ctx, shifts, replacedIds } = data;
   const { settings } = ctx;
-  const { shifts, replacedIds } = preview;
   const [picking, setPicking] = useState<Picking | null>(null);
   const di = dates.indexOf(date);
   const special = ctx.specialDays.find((s) => s.date === date);
@@ -53,34 +77,48 @@ export function DayEditor({
     () => coverage(date, weekdayIndex(date), projectEntries(ctx, shifts, replacedIds), settings, special),
     [ctx, shifts, replacedIds, date, settings, special],
   );
-  const stats = useMemo(() => new Map(preview.employees.map((s) => [s.employeeId, s])), [preview.employees]);
-  const issues = preview.issues.filter((i) => i.date === date);
+  const stats = useMemo(() => new Map(data.stats.map((s) => [s.employeeId, s])), [data.stats]);
+  const issues = data.issues.filter((i) => i.date === date);
   const working = options.filter((o) => o.status === 'working').sort((a, b) => a.shift!.start - b.shift!.start);
   const axis = cov.slots.length ? { from: cov.slots[0].time, to: cov.end } : { from: 7, to: 24 };
+  const addPicking = (): Picking => ({ mode: 'add', ...firstGap(ctx, shifts, replacedIds, date) });
 
-  // 換天或班表改變時收起換人清單；點進來的員工若這天沒班，直接打開「加一個班」
-  const focusHandled = useRef(false);
+  // 打開或換天時：從格子點進來的人沒班 → 打開「加一個班」；要換人 → 打開換人清單；
+  // 這天還沒有人上班 → 直接列出可以上班的人
+  const opened = useRef<string | null>(null);
   useEffect(() => {
-    setPicking(null);
-  }, [date]);
-  useEffect(() => {
-    if (focusHandled.current || focus === null) return;
-    focusHandled.current = true;
-    const mine = options.find((o) => o.employee.id === focus);
-    if (mine && mine.status !== 'working') setPicking({ mode: 'add', ...firstGap(ctx, shifts, replacedIds, date) });
-    window.setTimeout(() => document.querySelector(`[data-emp="${focus}"]`)?.scrollIntoView({ block: 'nearest' }), 50);
-  }, [focus, options, ctx, shifts, replacedIds, date]);
+    if (opened.current === date) return;
+    const first = opened.current === null;
+    opened.current = date;
+    const mine = first && focus !== null ? options.find((o) => o.employee.id === focus) : undefined;
+    if (mine?.status === 'working' && mine.shift?.proposed && replace) {
+      setPicking({ mode: 'replace', employeeId: mine.employee.id, start: mine.shift.start, end: mine.shift.end });
+    } else if ((mine && mine.status !== 'working') || (!working.length && cov.slots.length)) {
+      setPicking(addPicking());
+    } else setPicking(null);
+    if (mine) window.setTimeout(() => document.querySelector(`.modal [data-emp="${focus}"]`)?.scrollIntoView({ block: 'nearest' }), 50);
+  });
 
-  const others = shifts.filter((s) => s.date !== date);
-  const today = shifts.filter((s) => s.date === date);
+  // 加完一個人後，這天還缺人就繼續列出可以補的人
+  const keepAdding = useRef(false);
+  useEffect(() => {
+    if (!keepAdding.current) return;
+    keepAdding.current = false;
+    setPicking(cov.gaps.length ? addPicking() : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shifts]);
+
   function setShift(employeeId: number, next: { start: number; end: number } | null) {
-    const kept = today.filter((s) => s.employeeId !== employeeId);
-    onChange([...others, ...kept, ...(next ? [{ employeeId, date, ...next }] : [])]);
+    if (busy) return;
+    onAction(next ? { type: 'time', employeeId, date, ...next } : { type: 'remove', employeeId, date });
   }
   function choose(o: DayOption, time: { start: number; end: number }) {
-    if (!picking) return;
-    const kept = today.filter((s) => picking.mode === 'add' || s.employeeId !== picking.employeeId);
-    onChange([...others, ...kept, { employeeId: o.employee.id, date, ...time }]);
+    if (!picking || busy) return;
+    if (picking.mode === 'replace') onAction({ type: 'replace', from: picking.employeeId, employeeId: o.employee.id, date, ...time });
+    else {
+      keepAdding.current = true;
+      onAction({ type: 'add', employeeId: o.employee.id, date, ...time });
+    }
     setPicking(null);
   }
 
@@ -98,8 +136,8 @@ export function DayEditor({
       onClose={onClose}
       footer={
         <>
-          {edited && (
-            <button className="btn" onClick={onReset}>
+          {edited && onReset && (
+            <button className="btn" onClick={onReset} disabled={busy}>
               <Icon name="undo" size={16} /> 復原這天
             </button>
           )}
@@ -113,14 +151,14 @@ export function DayEditor({
       <div className="de">
         <div className="de-days" role="tablist" aria-label="選擇日期">
           {dates.map((d, k) => {
-            const errs = preview.issues.some((i) => i.date === d && i.level === 'error');
+            const errs = data.issues.some((i) => i.date === d && i.level === 'error');
             return (
               <button
                 key={d}
                 type="button"
                 role="tab"
                 aria-selected={d === date}
-                className={`${d === date ? 'active' : ''}${errs ? ' has-error' : ''}${preview.editedDays?.includes(d) ? ' edited' : ''}`}
+                className={`${d === date ? 'active' : ''}${errs ? ' has-error' : ''}${data.editedDays?.includes(d) ? ' edited' : ''}`}
                 onClick={() => onDate(d)}
                 title={errs ? '這天有需要處理的問題' : undefined}
               >
@@ -130,6 +168,8 @@ export function DayEditor({
             );
           })}
         </div>
+
+        {hint && <p className="hint de-hint">{hint}</p>}
 
         {cov.slots.length === 0 ? (
           <p className="hint">這天公休，不需要排班。</p>
@@ -205,7 +245,9 @@ export function DayEditor({
                     <span>
                       {formatTime(sh.start, fmt)}–{formatTime(sh.end, fmt)}
                     </span>
-                    <small className="muted">{sh.label}，請到週班表修改</small>
+                    <small className="muted">
+                      {sh.label}，{fixedHint}
+                    </small>
                   </div>
                 )}
                 <SpanBar axis={axis} shift={sh} />
@@ -324,7 +366,7 @@ function Candidates({
   stats: Map<number, AutoEmployeeStat>;
   axis: { from: number; to: number };
   fmt: TimeFormat;
-  settings: AutoPreview['context']['settings'];
+  settings: ScheduleContext['settings'];
   focus: number | null;
   onChoose: (o: DayOption, time: { start: number; end: number }) => void;
   onCancel: () => void;
@@ -354,6 +396,8 @@ function Candidates({
         b.gap - a.gap,
     );
   const unavailable = options.filter((o) => o.status === 'unavailable');
+  // 從格子點進來的人這天不能排：直接說原因
+  const focusOff = unavailable.find((o) => o.employee.id === focus);
 
   return (
     <div className="de-cands" aria-live="polite">
@@ -369,6 +413,11 @@ function Candidates({
           取消
         </button>
       </div>
+      {focusOff && (
+        <p className="de-focus-off" role="status">
+          <b>{shortName(focusOff.employee)}</b> 這天不能排：{focusOff.reason}
+        </p>
+      )}
       {available.length === 0 ? (
         <p className="hint">這天沒有其他人可以排。可以看看下面不能排的原因。</p>
       ) : (
@@ -404,11 +453,11 @@ function Candidates({
         </ul>
       )}
       {unavailable.length > 0 && (
-        <details className="de-unavailable">
+        <details className="de-unavailable" open={!!focusOff || undefined}>
           <summary>不能排的人（{unavailable.length}）</summary>
           <ul>
             {unavailable.map((o) => (
-              <li key={o.employee.id}>
+              <li key={o.employee.id} className={o.employee.id === focus ? 'focus' : undefined}>
                 <b>{shortName(o.employee)}</b> {o.reason}
               </li>
             ))}

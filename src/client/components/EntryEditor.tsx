@@ -5,7 +5,7 @@ import { formatHours, formatTime } from '../../shared/time';
 import { ENTRY_TYPE_LABEL, type Employee, type Entry, type EntryInput, type EntryType } from '../../shared/types';
 import { api } from '../api';
 import { useApp } from '../context';
-import { Modal, Segmented, TimeSelect } from './ui';
+import { Icon, Modal, Segmented, TimeSelect } from './ui';
 import { tagClass } from './shift';
 
 export interface EditTarget {
@@ -22,6 +22,7 @@ export function EntryEditor({
   allEntries,
   onClose,
   onSaved,
+  onReplace,
   guestNames = [],
 }: {
   target: EditTarget;
@@ -31,6 +32,8 @@ export function EntryEditor({
   allEntries: Entry[];
   onClose: () => void;
   onSaved: () => void;
+  /** 換人：打開單日調整，列出這天可以頂替的人 */
+  onReplace?: () => void;
 }) {
   const { store, stores, timeFormat: fmt, run } = useApp();
   const settings = store!.settings;
@@ -125,6 +128,11 @@ export function EntryEditor({
           {entry && (
             <button className="btn danger-ghost" onClick={remove} disabled={saving}>
               清除
+            </button>
+          )}
+          {onReplace && (
+            <button className="btn" onClick={onReplace} disabled={saving} title="列出這天可以頂替的人與時段">
+              <Icon name="swap" size={15} /> 換人
             </button>
           )}
           <span className="spacer" />

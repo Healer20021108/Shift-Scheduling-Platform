@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { effectiveAvailability, employeeLimits, isPlain, type ProposedShift } from '../../shared/autoschedule';
-import { reviewPreview } from '../../shared/dayEdit';
+import { applyDayAction, reviewPreview, type DayAction } from '../../shared/dayEdit';
 import { isWorking, shortName } from '../../shared/calc';
 import { WEEKDAY_ZH, addDays, isValidDate, isWeekend, shortDate, startOfWeek, todayLocal, weekDates } from '../../shared/dates';
 import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
@@ -67,6 +67,13 @@ export function AutoView({ date }: { date: string | null }) {
     return () => { reqId.current++; };
   }, [load, run]);
 
+  // 一進來先給一張空白班表，可以自己排，也可以按「自動排班」
+  const hasDraft = !!preview && preview.mode === mode && preview.weekStart === weekStart;
+  useEffect(() => {
+    if (entries && canEdit && employees.length && !hasDraft) loadDraft();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entries, canEdit, mode, employees.length]);
+
   const entryOf = useMemo(() => {
     const m = new Map<string, Entry>();
     for (const e of entries ?? []) if (e.employeeId !== null) m.set(`${e.employeeId}|${e.date}`, e);
@@ -79,30 +86,62 @@ export function AutoView({ date }: { date: string | null }) {
   const limitedCount = new Set(overrides.filter((av) => activeIds.has(av.employeeId) && av.kind !== 'any').map((av) => av.employeeId)).size;
 
   function changeMode(next: 'keep' | 'replace') {
-    if (!dropEdits()) return;
+    if (!confirmDrop()) return;
     setMode(next);
     setPreview(null);
+    setBase(null);
+    setDayEdit(null);
   }
 
-  /** 有單日調整時先確認，避免重新產生或放棄時弄丟 */
-  function dropEdits() {
-    return !preview?.editedDays?.length || window.confirm('單日調整過的內容會消失，確定？');
+  /** 草稿裡已經有班時先確認，避免清空或換模式時弄丟 */
+  function confirmDrop() {
+    return !preview?.shifts.length || window.confirm('這週排好的草稿會清空，確定？');
   }
 
-  async function generate(seed?: number) {
-    if (!dropEdits()) return;
+  /**
+   * 向伺服器要一份草稿。
+   * blank：不自動排班，只檢查；fixed：使用者自己排的班，自動排班時保留。
+   * draftBlank：草稿是不是還沒自動排過（預設同 blank）；keepBase：「復原這天」仍回到上次排出來的樣子。
+   */
+  async function request(opts: { blank: boolean; fixed?: ProposedShift[]; manual?: string[]; draftBlank?: boolean; keepBase?: boolean }) {
     const id = reqId.current;
     setBusy(true);
-    setDayEdit(null);
-    const r = await run(() => api.autoSchedule(store!.id, weekStart, mode, seed));
+    const r = await run(() => api.autoSchedule(store!.id, weekStart, mode, undefined, { blank: opts.blank, fixed: opts.fixed }));
     if (id !== reqId.current) return;
     setBusy(false);
-    setPreview(r ?? null);
-    setBase(r ?? null);
+    if (!r) return;
+    const draft: AutoPreview = { ...r, blank: opts.draftBlank ?? opts.blank, manual: opts.manual ?? [] };
+    setPreview(draft);
+    setBase((b) => (opts.keepBase && b ? { ...draft, shifts: b.shifts, manual: b.manual } : draft));
   }
 
-  /** 單日調整：換掉建議的班後，重新檢查整週（不重新排班） */
-  function editShifts(shifts: ProposedShift[]) {
+  /** 可上班時間或班表變了：保留草稿，重新檢查 */
+  function recheck() {
+    if (!preview) return;
+    return request({ blank: true, fixed: preview.shifts, manual: preview.manual, draftBlank: preview.blank, keepBase: true });
+  }
+
+  /** 一開始給一張空白班表，讓使用者自己排 */
+  function loadDraft() {
+    setDayEdit(null);
+    return request({ blank: true });
+  }
+
+  /** 自動排班：保留使用者自己排的班，只排其餘的空缺 */
+  function autoFill() {
+    setDayEdit(null);
+    const manual = new Set(preview?.manual ?? []);
+    const fixed = (preview?.shifts ?? []).filter((x) => manual.has(`${x.employeeId}|${x.date}`));
+    return request({ blank: false, fixed, manual: [...manual] });
+  }
+
+  function clearDraft() {
+    if (!confirmDrop()) return;
+    loadDraft();
+  }
+
+  /** 修改草稿後重新檢查整週（不重新排班） */
+  function editShifts(shifts: ProposedShift[], manual = preview?.manual ?? []) {
     if (!preview || !base) return;
     const review = reviewPreview(preview.context, shifts, preview.replacedIds);
     const sig = (list: ProposedShift[], d: string) =>
@@ -111,12 +150,13 @@ export function AutoView({ date }: { date: string | null }) {
     setPreview({
       ...preview,
       shifts,
+      manual,
       issues: review.issues,
       totalHours: review.totalHours,
       score: review.score,
       metrics: review.metrics,
       dayHours: review.dayHours,
-      // 給的班與公平工時看的是自動排班時的條件，不因手動調整改變
+      // 給的班與公平工時看的是排班時的條件，不因手動調整改變
       employees: review.employees.map((st) => {
         const o = original.get(st.employeeId);
         return o ? { ...st, capacity: o.capacity, offeredHours: o.offeredHours, fairHours: o.fairHours } : st;
@@ -125,9 +165,26 @@ export function AutoView({ date }: { date: string | null }) {
     });
   }
 
+  /** 單日調整：換人、改時間、移除或加一個班。動過的班都算自己排的，下次自動排班時保留 */
+  function onAction(a: DayAction) {
+    if (!preview) return;
+    const manual = new Set(preview.manual ?? []);
+    const key = (employeeId: number) => `${employeeId}|${a.date}`;
+    if (a.type === 'remove') manual.delete(key(a.employeeId));
+    else {
+      if (a.type === 'replace') manual.delete(key(a.from));
+      manual.add(key(a.employeeId));
+    }
+    editShifts(applyDayAction(preview.shifts, a), [...manual]);
+  }
+
   function resetDay(date: string) {
     if (!preview || !base) return;
-    editShifts([...preview.shifts.filter((x) => x.date !== date), ...base.shifts.filter((x) => x.date === date)]);
+    const onDay = (k: string) => k.endsWith(`|${date}`);
+    editShifts(
+      [...preview.shifts.filter((x) => x.date !== date), ...base.shifts.filter((x) => x.date === date)],
+      [...(preview.manual ?? []).filter((k) => !onDay(k)), ...(base.manual ?? []).filter(onDay)],
+    );
   }
 
   async function apply() {
@@ -142,12 +199,15 @@ export function AutoView({ date }: { date: string | null }) {
       notify(`已套用 ${r.created} 個班${r.skipped ? `，略過 ${r.skipped} 個已有排班的格子` : ''}`);
       navigate(`#/week/${weekStart}`);
     } else {
-      setPreview(null);
+      // 多半是班表在這期間被改過：重新載入並檢查，草稿保留
       run(load);
+      recheck();
     }
   }
 
   const label = `${weekStart.replaceAll('-', '/')} – ${shortDate(dates[6])}`;
+  const manualKeys = new Set(hasDraft ? (preview?.manual ?? []) : []);
+  const manualCount = hasDraft ? (preview?.shifts ?? []).filter((x) => manualKeys.has(`${x.employeeId}|${x.date}`)).length : 0;
 
   return (
     <div className="page">
@@ -182,24 +242,29 @@ export function AutoView({ date }: { date: string | null }) {
           <section className="card step">
             <div className="toolbar">
               <div>
-                <h2>自動排班 · {employees.length} 位員工</h2>
-                {mode === 'keep' ? (
-                  <p className="hint">只排空白格，保留已排好的班。按「套用到週班表」才會儲存。</p>
-                ) : plainCount > 0 ? (
+                <h2>排班 · {employees.length} 位員工</h2>
+                {mode === 'replace' && plainCount > 0 ? (
                   <p className="error-text" role="alert">
                     整週重新排。套用時將取代本週的 {plainCount} 個一般班。
                   </p>
                 ) : (
-                  <p className="hint">整週重新排。本週沒有可取代的一般班。</p>
+                  <p className="hint">
+                    {canEdit ? '點下面班表的日期或格子，自己挑當天誰上班；也可以按「自動排班」幫你排。' : ''}
+                    {mode === 'keep' ? '已排好的班會保留。' : '整週重新排，本週沒有可取代的一般班。'}
+                    {canEdit && '按「套用到週班表」才會儲存。'}
+                  </p>
                 )}
               </div>
               {canEdit ? (
-                <button className="btn primary" onClick={() => generate()} disabled={busy}>
-                  <Icon name="spark" size={16} />
-                  {busy ? '處理中…' : preview ? '重新產生預覽' : '產生班表預覽'}
-                </button>
+                <div className="auto-fill">
+                  <button className="btn primary" onClick={() => autoFill()} disabled={busy}>
+                    <Icon name="spark" size={16} />
+                    {busy ? '處理中…' : '自動排班'}
+                  </button>
+                  {manualCount > 0 && <small className="muted">保留你排的 {manualCount} 個班，只排其餘空缺</small>}
+                </div>
               ) : (
-                <span className="hint">登入管理者後才能自動排班。</span>
+                <span className="hint">登入管理者後才能排班。</span>
               )}
             </div>
             {specials.length > 0 && (
@@ -216,7 +281,7 @@ export function AutoView({ date }: { date: string | null }) {
             )}
           </section>
 
-          {preview && preview.mode === mode && preview.weekStart === weekStart && canEdit && (
+          {preview && hasDraft && canEdit && (
             <PreviewPanel
               preview={preview}
               employees={employees}
@@ -225,25 +290,34 @@ export function AutoView({ date }: { date: string | null }) {
               fmt={fmt}
               isPhone={isPhone}
               busy={busy}
-              baseShifts={base?.shifts ?? []}
+              manual={manualKeys}
               onOpenDay={(d, focus = null) => setDayEdit({ date: d, focus })}
               onApply={apply}
-              onAnother={() => generate()}
-              onDiscard={() => dropEdits() && setPreview(null)}
+              onAnother={() => autoFill()}
+              onClear={clearDraft}
             />
           )}
 
-          {preview && dayEdit && preview.mode === mode && preview.weekStart === weekStart && canEdit && (
+          {preview && dayEdit && hasDraft && canEdit && (
             <DayEditor
               key={String(dayEdit.focus)}
-              preview={preview}
+              data={{
+                ctx: preview.context,
+                shifts: preview.shifts,
+                replacedIds: preview.replacedIds,
+                issues: preview.issues,
+                stats: preview.employees,
+                editedDays: preview.blank ? undefined : preview.editedDays,
+              }}
               dates={dates}
               date={dayEdit.date}
               focus={dayEdit.focus}
               fmt={fmt}
-              edited={!!preview.editedDays?.includes(dayEdit.date)}
+              edited={!preview.blank && !!preview.editedDays?.includes(dayEdit.date)}
+              busy={busy}
+              fixedHint="到週班表修改"
               onDate={(d) => setDayEdit({ date: d, focus: null })}
-              onChange={editShifts}
+              onAction={onAction}
               onReset={() => resetDay(dayEdit.date)}
               onClose={closeDayEdit}
             />
@@ -312,8 +386,8 @@ export function AutoView({ date }: { date: string | null }) {
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
-            setPreview(null);
             run(load);
+            recheck();
           }}
         />
       )}
@@ -597,11 +671,11 @@ function PreviewPanel({
   fmt,
   isPhone,
   busy,
-  baseShifts,
+  manual,
   onOpenDay,
   onApply,
   onAnother,
-  onDiscard,
+  onClear,
 }: {
   preview: AutoPreview;
   employees: Employee[];
@@ -610,11 +684,12 @@ function PreviewPanel({
   fmt: TimeFormat;
   isPhone: boolean;
   busy: boolean;
-  baseShifts: ProposedShift[];
+  /** 使用者自己排的班（員工 id|日期） */
+  manual: Set<string>;
   onOpenDay: (date: string, focus?: number | null) => void;
   onApply: () => void;
   onAnother: () => void;
-  onDiscard: () => void;
+  onClear: () => void;
 }) {
   const { metrics, dayHours } = preview;
   const replaced = new Set(preview.replacedIds);
@@ -634,12 +709,14 @@ function PreviewPanel({
     </li>
   ));
 
-  const original = new Set(baseShifts.map((x) => `${x.employeeId}|${x.date}|${x.start}|${x.end}`));
-  const edited = new Set(preview.editedDays ?? []);
+  // 草稿裡也有自動排的班時，才標出哪些是自己排的
+  const mixed = preview.shifts.some((x) => !manual.has(`${x.employeeId}|${x.date}`));
+  const edited = new Set(preview.blank ? [] : (preview.editedDays ?? []));
   const dayErrors = new Set(errors.map((i) => i.date));
+  const empty = preview.shifts.length === 0;
   const cellOf = (emp: Employee, d: string) => {
     const p = proposed.get(`${emp.id}|${d}`);
-    if (p) return { kind: 'new' as const, start: p.start, end: p.end, changed: !original.has(`${emp.id}|${d}|${p.start}|${p.end}`) };
+    if (p) return { kind: 'new' as const, start: p.start, end: p.end, changed: mixed && manual.has(`${emp.id}|${d}`) };
     const e = entryOf.get(`${emp.id}|${d}`);
     if (!e || replaced.has(e.id)) return null;
     if (isWorking(e)) return { kind: 'kept' as const, start: e.start as number, end: e.end as number, entry: e };
@@ -651,7 +728,7 @@ function PreviewPanel({
   return (
     <section className="card preview">
       <div className="preview-head">
-        <h2>建議班表</h2>
+        <h2>{preview.blank ? '班表草稿' : '建議班表'}</h2>
         <div className="preview-stats">
           <span>
             <b>{preview.shifts.length}</b> 個新班
@@ -665,12 +742,16 @@ function PreviewPanel({
             </span>
           )}
           {preview.replacedIds.length > 0 && <span className="bad">取代 {preview.replacedIds.length} 個原班</span>}
-          <span className={errors.length ? 'bad' : 'good'}>{errors.length ? `${errors.length} 項需處理` : '人力需求已排滿'}</span>
-          {warns.length > 0 && <span>{warns.length} 項提醒</span>}
+          {!empty && <span className={errors.length ? 'bad' : 'good'}>{errors.length ? `${errors.length} 項需處理` : '人力需求已排滿'}</span>}
+          {!empty && warns.length > 0 && <span>{warns.length} 項提醒</span>}
         </div>
       </div>
 
-      {issues.length > 0 && (
+      {empty ? (
+        <p className="hint draft-empty">
+          {preview.blank ? '還沒排任何班。' : '沒有排出新的班。'}點日期或格子挑當天誰上班，或按上面的「自動排班」。
+        </p>
+      ) : issues.length > 0 && (
         <div>
           <ul className="warn-list preview-issues">{issues.slice(0, 2)}</ul>
           {issues.length > 2 && (
@@ -683,7 +764,7 @@ function PreviewPanel({
       )}
 
       <div className="preview-day-bar no-print" role="group" aria-label="單日調整">
-        <span className="label">單日調整</span>
+        <span className="label">{preview.blank ? '逐日排班' : '單日調整'}</span>
         {dates.map((d, di) => (
           <button
             key={d}
@@ -696,7 +777,10 @@ function PreviewPanel({
             {WEEKDAY_ZH[di]}
           </button>
         ))}
-        <span className="muted">{isPhone ? '點日期或格子' : '點日期、表頭或格子'}可以換人、改時間</span>
+        <span className="muted">
+          {isPhone ? '點日期或格子' : '點日期、表頭或格子'}
+          {preview.blank ? '挑誰上班，會列出當天可以的人與時段' : '可以換人、改時間'}
+        </span>
       </div>
 
       {isPhone ? (
@@ -786,7 +870,7 @@ function PreviewPanel({
                                 {formatTime(c.start, fmt)}–{formatTime(c.end, fmt)}
                               </span>
                               {c.kind === 'kept' && <small>原本的班</small>}
-                              {c.kind === 'new' && c.changed && <small className="pv-edited">手動調整</small>}
+                              {c.kind === 'new' && c.changed && <small className="pv-edited">自己排</small>}
                             </div>
                           ) : c?.kind === 'off' ? (
                             <div className="pv-cell off">{OFF_LABEL[c.entry.type]?.short}</div>
@@ -844,11 +928,13 @@ function PreviewPanel({
         <button className="btn primary" onClick={onApply} disabled={busy || !preview.shifts.length}>
           套用到週班表
         </button>
-        <button className="btn" onClick={onAnother} disabled={busy}>
-          換一個版本
-        </button>
-        <button className="btn" onClick={onDiscard} disabled={busy}>
-          不要了
+        {!preview.blank && (
+          <button className="btn" onClick={onAnother} disabled={busy} title={manual.size ? '保留你自己排的班，其餘重新排' : undefined}>
+            換一個版本
+          </button>
+        )}
+        <button className="btn" onClick={onClear} disabled={busy || empty}>
+          清空
         </button>
       </div>
     </section>

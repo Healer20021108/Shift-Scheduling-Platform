@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayOptions, firstGap, fitShift, reviewPreview, type ScheduleContext } from '../src/shared/dayEdit';
+import { applyDayAction, dayOptions, firstGap, fitShift, reviewPreview, type ScheduleContext } from '../src/shared/dayEdit';
 import { addDays, weekDates } from '../src/shared/dates';
 import { defaultSettings, type Availability } from '../src/shared/types';
 import { makeEmployee, makeOff, makeShift } from './helpers';
@@ -88,5 +88,22 @@ describe('自動排班預覽：單日調整', () => {
 
   it('補人的預設時段是第一段缺人的時間', () => {
     expect(firstGap(ctx(), [shift(1, 0, 9, 13)], [], dates[0])).toEqual({ start: 13, end: 17.5 });
+  });
+
+  it('空白的一天：補人的預設時段不超過最長班長', () => {
+    const c = ctx();
+    c.settings.businessHours = dates.map(() => ({ open: 8, close: 22, closed: false }));
+    expect(firstGap(c, [], [], dates[0])).toEqual({ start: 8, end: 8 + c.settings.auto.maxShiftHours });
+  });
+
+  it('單日調整的動作：改時間、移除、加一個班、換人', () => {
+    const list = [shift(1, 0), shift(2, 0, 12, 17.5), shift(1, 1)];
+    expect(applyDayAction(list, { type: 'time', employeeId: 2, date: dates[0], start: 13, end: 17 })).toEqual([shift(1, 0), shift(2, 0, 13, 17), shift(1, 1)]);
+    expect(applyDayAction(list, { type: 'remove', employeeId: 1, date: dates[0] })).toEqual([shift(2, 0, 12, 17.5), shift(1, 1)]);
+    expect(applyDayAction(list, { type: 'add', employeeId: 3, date: dates[1], start: 9, end: 13 })).toEqual([...list, shift(3, 1, 9, 13)]);
+    const swapped = applyDayAction(list, { type: 'replace', from: 1, employeeId: 3, date: dates[0], start: 10, end: 17.5 });
+    expect(swapped).toEqual([shift(2, 0, 12, 17.5), shift(1, 1), shift(3, 0, 10, 17.5)]);
+    // 原本的陣列不會被改
+    expect(list).toHaveLength(3);
   });
 });

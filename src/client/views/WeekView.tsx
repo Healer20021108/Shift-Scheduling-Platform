@@ -32,6 +32,8 @@ import { useApp } from '../context';
 import { navigate, useIsPhone, usePeriodKeys, useSwipe } from '../hooks';
 import { downloadCsv } from '../export';
 import { EntryEditor, type EditTarget } from '../components/EntryEditor';
+import { isPlain } from '../../shared/autoschedule';
+import { WeekDayEditor } from './WeekDayEditor';
 import { DayNoteEditor, MetricsPanel } from '../components/WeekPanels';
 import { EntryChips, OFF_LABEL, ShiftCell, TimeBar, WarningDot, entryTip, shiftText } from '../components/shift';
 import { Empty, Icon, Modal, Segmented } from '../components/ui';
@@ -63,6 +65,9 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
   const [showMetrics, setShowMetrics] = useState(() => openMetrics || localStorage.getItem('shift.showMetrics') === '1');
   const [phoneMode, setPhoneMode] = useState<'day' | 'person'>('day');
   const [selectedDay, setSelectedDay] = useState(focus);
+  /** 單日調整（換人）：replace = 直接列出可以換的人 */
+  const [dayEdit, setDayEdit] = useState<{ date: string; focus: number | null; replace: boolean } | null>(null);
+  const closeDayEdit = useCallback(() => setDayEdit(null), []);
   const reqId = useRef(0);
 
   useEffect(() => {
@@ -82,6 +87,7 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
 
   useEffect(() => {
     setData(null);
+    setDayEdit(null);
     run(load);
   }, [load, run]);
 
@@ -131,6 +137,7 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
     if (!canEdit) return;
     setEdit({ date: d, employee, entry: entry ?? null });
   };
+  const openDay = canEdit && activeEmployees.length ? (d: string) => setDayEdit({ date: d, focus: null, replace: false }) : undefined;
 
   const exportCsv = () => {
     if (!view) return;
@@ -247,10 +254,21 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
           setMode={setPhoneMode}
           openCell={openCell}
           openNote={setNoteDate}
+          openDay={openDay}
           goWeek={goWeek}
         />
       ) : (
-        <WeekTable view={view} dates={dates} settings={settings} fmt={fmt} canEdit={canEdit} openCell={openCell} openNote={setNoteDate} goWeek={goWeek} />
+        <WeekTable
+          view={view}
+          dates={dates}
+          settings={settings}
+          fmt={fmt}
+          canEdit={canEdit}
+          openCell={openCell}
+          openNote={setNoteDate}
+          openDay={openDay}
+          goWeek={goWeek}
+        />
       )}
 
       {view && view.warnings.length > 0 && <WarningSummary warnings={view.warnings} employees={view.rows} />}
@@ -266,6 +284,27 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
             setEdit(null);
             run(load);
           }}
+          onReplace={
+            edit.employee?.active && edit.entry && isPlain(edit.entry)
+              ? () => {
+                  setEdit(null);
+                  setDayEdit({ date: edit.date, focus: edit.employee!.id, replace: true });
+                }
+              : undefined
+          }
+        />
+      )}
+      {dayEdit && (
+        <WeekDayEditor
+          key={`${dayEdit.focus}|${dayEdit.replace}`}
+          weekStart={weekStart}
+          dates={dates}
+          date={dayEdit.date}
+          focus={dayEdit.focus}
+          replace={dayEdit.replace}
+          onDate={(d) => setDayEdit({ date: d, focus: null, replace: false })}
+          onChanged={() => run(load)}
+          onClose={closeDayEdit}
         />
       )}
       {noteDate && view && (
@@ -342,6 +381,8 @@ interface SubProps {
   canEdit: boolean;
   openCell: (date: string, emp: Employee | null, entry: Entry | undefined) => void;
   openNote: (date: string) => void;
+  /** 單日調整（換人、改時間）；不能編輯時沒有 */
+  openDay?: (date: string) => void;
   goWeek: (offset: number) => void;
 }
 
@@ -360,7 +401,7 @@ function CoverageMini({ slots, fmt, gaps }: { slots: CoverageSlot[]; fmt: TimeFo
   );
 }
 
-function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote, goWeek }: SubProps) {
+function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote, openDay, goWeek }: SubProps) {
   const today = todayLocal();
   // 平板上整週放得下時，左右滑動換週；表格需要左右捲動時則照常捲動
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -387,8 +428,17 @@ function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote, go
             <th className="sticky-col corner">員工</th>
             {dates.map((d) => (
               <th key={d} className={`${isWeekend(d) ? 'weekend' : ''}${d === today ? ' today' : ''}`}>
-                <div className="th-day">{WEEKDAY_ZH[weekdayIndex(d)]}</div>
-                <div className="th-date">{shortDate(d)}</div>
+                {openDay ? (
+                  <button type="button" className="th-edit" onClick={() => openDay(d)} title="單日調整：換人、改時間或加一個班">
+                    <div className="th-day">{WEEKDAY_ZH[weekdayIndex(d)]}</div>
+                    <div className="th-date">{shortDate(d)}</div>
+                  </button>
+                ) : (
+                  <>
+                    <div className="th-day">{WEEKDAY_ZH[weekdayIndex(d)]}</div>
+                    <div className="th-date">{shortDate(d)}</div>
+                  </>
+                )}
                 <SpecialBadge sp={view.specialOf.get(d)} fmt={fmt} />
               </th>
             ))}
@@ -552,6 +602,7 @@ function PhoneWeek({
   canEdit,
   openCell,
   openNote,
+  openDay,
   selectedDay,
   setSelectedDay,
   mode,
@@ -688,9 +739,16 @@ function PhoneWeek({
               </dl>
             )}
             {canEdit && (
-              <button className="link-btn" onClick={() => openNote(day)}>
-                編輯每日事項
-              </button>
+              <div className="day-card-actions">
+                {openDay && cov.slots.length > 0 && (
+                  <button className="btn small" onClick={() => openDay(day)}>
+                    <Icon name="swap" size={15} /> 換人／調整這天
+                  </button>
+                )}
+                <button className="link-btn" onClick={() => openNote(day)}>
+                  編輯每日事項
+                </button>
+              </div>
             )}
           </section>
 

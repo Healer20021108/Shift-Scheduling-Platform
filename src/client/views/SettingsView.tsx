@@ -142,7 +142,7 @@ export function SettingsView({ section }: { section?: 'auto-rules' | 'special-da
             <div className="toolbar">
               <p className="hint">{employees.length ? `已有 ${employees.length} 位員工，可直接試排。` : '只需姓名即可加入員工。'}</p>
               <button className="btn" disabled={!!error} onClick={() => save(employees.length ? '#/auto' : '#/employees/new')}>
-                {dirty ? '儲存並' : ''}{employees.length ? '前往自動排班' : '新增員工'} <Icon name="right" size={16} />
+                {dirty ? '儲存並' : ''}{employees.length ? '前往排班' : '新增員工'} <Icon name="right" size={16} />
               </button>
             </div>
           )}
