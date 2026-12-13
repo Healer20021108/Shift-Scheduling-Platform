@@ -3,7 +3,7 @@ import { effectiveAvailability, employeeLimits, isPlain } from '../../shared/aut
 import { isWorking, shortName } from '../../shared/calc';
 import { WEEKDAY_ZH, addDays, isValidDate, isWeekend, shortDate, startOfWeek, todayLocal, weekDates } from '../../shared/dates';
 import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
-import type { Availability, DayAvailability, Employee, Entry, SpecialDay } from '../../shared/types';
+import { SHIFT_PREFERENCE_LABEL, type Availability, type DayAvailability, type Employee, type Entry, type SpecialDay } from '../../shared/types';
 import { api, type AutoPreview } from '../api';
 import { useApp } from '../context';
 import { navigate, useIsPhone } from '../hooks';
@@ -12,6 +12,7 @@ import { AvailabilityInput, availabilityText, invalidWindow } from '../component
 import { OFF_LABEL } from '../components/shift';
 import { SpecialBadge, dateRangeLabel, specialNeedText } from '../components/specialDays';
 import { Empty, Icon, Modal } from '../components/ui';
+import { PreferenceChip } from '../components/shiftPreference';
 
 interface AvTarget {
   employee: Employee;
@@ -284,6 +285,13 @@ export function AutoView({ date }: { date: string | null }) {
           <b>班別</b>每班 {rules.minShiftHours}–{rules.maxShiftHours} 小時，每週最多 {rules.maxDaysPerWeek} 天；正職 {rules.ftMinHours}–{rules.ftMaxHours} 小時，兼職最多{' '}
           {rules.ptMaxHours} 小時
         </li>
+        <li>
+          <b>公平</b>兼職工時依每個人給的班（可上班時數）按比例分配，給得多的人排得多
+          {(['more', 'less'] as const).map((p) => {
+            const names = allEmployees.filter((e) => e.active && e.shiftPreference === p).map(shortName);
+            return names.length ? <span key={p}>；{SHIFT_PREFERENCE_LABEL[p]}：{names.join('、')}</span> : null;
+          })}
+        </li>
         {rules.conflicts.length > 0 && (
           <li>
             <b>不同班</b>
@@ -358,6 +366,7 @@ function AvailabilityGrid({
                   {emp.employmentType === 'FT' ? '正職' : '兼職'} {lim.minHours ? `${lim.minHours}–` : '≤'}
                   {lim.maxHours}h
                 </span>
+                <PreferenceChip value={emp.shiftPreference} />
               </div>
               <div className="pc-days">
                 {dates.map((d, di) => {
@@ -412,6 +421,7 @@ function AvailabilityGrid({
                     {lim.maxHours}h · {lim.maxDays}天
                     {!emp.canOpen && ' · 不開'}
                     {!emp.canClose && ' · 不收'}
+                    {emp.shiftPreference !== 'normal' && <> <PreferenceChip value={emp.shiftPreference} /></>}
                   </div>
                 </th>
                 {dates.map((d) => {
@@ -609,6 +619,7 @@ function PreviewPanel({
               <li key={emp.id} className="person-card flat">
                 <div className="pc-head">
                   <span className="si-name">{shortName(emp)}</span>
+                  <PreferenceChip value={emp.shiftPreference} />
                   <span className="muted">
                     開{st?.opens ?? 0} 收{st?.closes ?? 0}
                   </span>
@@ -660,7 +671,10 @@ function PreviewPanel({
                   <tr key={emp.id}>
                     <th className="sticky-col emp-cell">
                       <div className="emp-name">{shortName(emp)}</div>
-                      <div className="emp-sub">{emp.employmentType === 'FT' ? '正職' : '兼職'}</div>
+                      <div className="emp-sub">
+                        {emp.employmentType === 'FT' ? '正職' : '兼職'}
+                        {emp.shiftPreference !== 'normal' && <> <PreferenceChip value={emp.shiftPreference} /></>}
+                      </div>
                     </th>
                     {dates.map((d) => {
                       const c = cellOf(emp, d);
@@ -679,7 +693,7 @@ function PreviewPanel({
                         </td>
                       );
                     })}
-                    <td className={`total-col${st && st.hours < st.minHours - 0.01 ? ' mismatch' : ''}`} title={st ? `範圍 ${st.minHours}–${st.maxHours} 小時` : ''}>
+                    <td className={`total-col${st && st.hours < st.minHours - 0.01 ? ' mismatch' : ''}`} title={st ? hoursTip(st) : ''}>
                       {formatHours(st?.hours ?? 0)}
                       <small className="range">
                         {st?.minHours ? `${st.minHours}–` : '≤'}
@@ -738,4 +752,12 @@ function PreviewPanel({
       </div>
     </section>
   );
+}
+
+/** 預覽工時欄的說明：範圍，以及兼職依給的班算出的公平工時 */
+function hoursTip(st: AutoPreview['employees'][number]) {
+  const range = `範圍 ${st.minHours ? `${st.minHours}–` : '≤ '}${st.maxHours} 小時`;
+  if (st.fairHours === null) return range;
+  const pref = st.shiftPreference === 'normal' ? '' : `（${SHIFT_PREFERENCE_LABEL[st.shiftPreference]}）`;
+  return `${range}\n給的班 ${formatHours(st.offeredHours)} 小時，公平分配約 ${formatHours(st.fairHours)} 小時${pref}`;
 }

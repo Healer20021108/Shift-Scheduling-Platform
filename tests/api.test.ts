@@ -145,8 +145,21 @@ describe('API', () => {
     const badLimits = { nameZh: '新同事', minWeeklyHours: 30, maxWeeklyHours: 28 };
     expect((await call('POST', '/stores/1/employees', badLimits, token)).status).toBe(400);
     expect((await call('POST', '/stores/1/employees', { nameZh: '新同事', maxDaysPerWeek: 3.5 }, token)).status).toBe(400);
+    expect((await call('POST', '/stores/1/employees', { nameZh: '新同事', shiftPreference: 'lots' }, token)).status).toBe(400);
     expect((await call('PUT', '/stores/1/months/2027-02', { ftOffDays: 29 }, token)).status).toBe(400);
     expect((await call('PUT', '/stores/1/months/2028-02', { ftOffDays: 29 }, token)).status).toBe(200);
+  });
+
+  it('班多／班少：預設一般，可新增、修改，沒送出時保留原設定', async () => {
+    const created = (await call('POST', '/stores/1/employees', { nameZh: '排班量' }, token)).data;
+    expect(created.shiftPreference).toBe('normal');
+    const more = (await call('PUT', '/employees/' + created.id, { ...created, shiftPreference: 'more' }, token)).data;
+    expect(more.shiftPreference).toBe('more');
+    const { shiftPreference: _omit, ...rest } = more;
+    expect((await call('PUT', '/employees/' + created.id, { ...rest, code: 'X1' }, token)).data.shiftPreference).toBe('more');
+    const bulk = await call('PUT', '/stores/1/employees', { employees: [{ ...more, shiftPreference: 'less' }] }, token);
+    expect(bulk.data.find((e: { id: number }) => e.id === created.id).shiftPreference).toBe('less');
+    expect((await call('DELETE', '/employees/' + created.id, undefined, token)).status).toBe(204);
   });
 
   it('預覽後若原班已修改，拒絕重排且保留原班和支援人員', async () => {

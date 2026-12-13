@@ -6,6 +6,7 @@ import { useApp } from '../context';
 import { navigate } from '../hooks';
 import { Empty, Icon, Modal } from '../components/ui';
 import { PositionSelect } from '../components/PositionSelect';
+import { PREFERENCE_HINT, PreferenceChip, PreferenceSegmented } from '../components/shiftPreference';
 import { employeeInputs } from './employeeInputs';
 import { EmployeesBulkEdit } from './EmployeesBulkEdit';
 
@@ -26,6 +27,7 @@ const blank = (position: string): Draft => ({
   minWeeklyHours: null,
   maxWeeklyHours: null,
   maxDaysPerWeek: null,
+  shiftPreference: 'normal',
 });
 
 export function EmployeesView({ startAdding = false }: { startAdding?: boolean }) {
@@ -200,6 +202,7 @@ function EmployeeRules({ emp, rules }: { emp: Employee; rules: AutoRules }) {
           {lim.maxHours} 小時 · 最多 {Math.min(lim.maxDays, MAX_CONSECUTIVE)} 天
         </span>
       )}
+      {!!lim.maxDays && !!lim.maxHours && <PreferenceChip value={emp.shiftPreference} />}
       {emp.skills.map((s) => (
         <span key={s} className="chip chip-skill chip-wrap">
           {s}
@@ -254,6 +257,7 @@ function EmployeeForm({ draft, positions, onClose, onSaved }: { draft: Draft; po
   const rules = settings.auto;
   const formId = useId();
   const abilitiesId = useId();
+  const preferenceId = useId();
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => nameInput.current?.focus(), []);
   // 編輯舊資料時固定欄位，不因清空姓名而切換到另一個名字。
@@ -337,7 +341,7 @@ function EmployeeForm({ draft, positions, onClose, onSaved }: { draft: Draft; po
           <summary>
             進階設定
             {values ? (
-              <small>排班能力、工時、職級、時薪與其他資料</small>
+              <small>排班能力、班多／班少、工時、職級、時薪與其他資料</small>
             ) : (
               <small className="error-text" role="alert">{Object.values(errors)[0]}</small>
             )}
@@ -362,6 +366,13 @@ function EmployeeForm({ draft, positions, onClose, onSaved }: { draft: Draft; po
                 })}
               </div>
               {settings.skills.length === 0 && <small className="hint">可在「設定」新增其他能力項目。</small>}
+            </div>
+            <div className="field">
+              <span id={preferenceId}>自動排班的排班量</span>
+              <div role="group" aria-labelledby={preferenceId}>
+                <PreferenceSegmented value={d.shiftPreference} onChange={(v) => set('shiftPreference', v)} />
+              </div>
+              <small className="hint">{PREFERENCE_HINT[d.shiftPreference]}</small>
             </div>
             <div className="hint">工時留白會沿用門市預設，計算時已扣除休息時間。</div>
             <div className="field-row">

@@ -21,6 +21,7 @@ export function makeEmployee(id: number, over: Partial<Employee> = {}): Employee
     minWeeklyHours: null,
     maxWeeklyHours: null,
     maxDaysPerWeek: null,
+    shiftPreference: 'normal',
     ...over,
   };
 }

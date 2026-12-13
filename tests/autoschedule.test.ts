@@ -334,7 +334,8 @@ describe('自動排班', () => {
 
   it('做不到「一起上班」時列在問題裡', () => {
     const employees = team();
-    // 2 只能上一～三，3 只能上四～日：不可能同一天上班
+    // 2 只能上一～三，3 只能上四～日：不可能同一天上班（兩人都有最低工時，不能只排其中一人）
+    for (const e of employees) if (e.id === 2 || e.id === 3) e.minWeeklyHours = 16;
     const result = run(employees, settings({ together: [{ a: 2, b: 3 }] }), {
       availability: [...weekAvail(2, (d) => (d < 3 ? ANY : NONE)), ...weekAvail(3, (d) => (d >= 3 ? ANY : NONE))],
     });
@@ -354,6 +355,61 @@ describe('自動排班', () => {
     for (const t of [14, 16, 18, 19.5]) expect(count(busy.shifts, t)).toBeGreaterThanOrEqual(5);
     expect(count(plain.shifts, 16)).toBeLessThan(5);
     expect(busy.issues.filter((i) => i.date === christmas)).toEqual([]);
+  });
+
+  describe('依給的班公平分配（立足點平等）', () => {
+    // 週一～六 09:00–17:30 各要 1 人（每班 8 小時），週日公休，共 6 天班
+    const oneADay = () => {
+      const s = settings({ openPrep: 0, closeAfter: 0, peaks: [], openCount: dates.map(() => 0), closeCount: dates.map(() => 0) });
+      s.businessHours = dates.map((_, d) => ({ open: 9, close: 17.5, closed: d === 6 }));
+      s.minStaff = 1;
+      return s;
+    };
+    // A 只給週一～三，B 每天都可以
+    const onlyMonToWed = weekAvail(1, (d) => (d < 3 ? ANY : NONE));
+    const days = (result: ReturnType<typeof run>) => [workDays(result, 1).length, workDays(result, 2).length];
+
+    it('給 3 天的人排 2 天、給 6 天的人排 4 天，不是各排 3 天', () => {
+      const result = run([makeEmployee(1), makeEmployee(2)], oneADay(), { availability: onlyMonToWed, maxIterations: 20000 });
+      expect(result.issues.filter((i) => i.level === 'error')).toEqual([]);
+      expect(days(result)).toEqual([2, 4]);
+      const a = result.employees.find((e) => e.employeeId === 1)!;
+      const b = result.employees.find((e) => e.employeeId === 2)!;
+      expect([a.offeredHours, b.offeredHours]).toEqual([24, 48]);
+      expect([a.fairHours, b.fairHours]).toEqual([16, 32]);
+    });
+
+    it('都沒有限制可上班時間時，仍然平均分配', () => {
+      const result = run([makeEmployee(1), makeEmployee(2)], oneADay(), { maxIterations: 20000 });
+      expect(days(result)).toEqual([3, 3]);
+    });
+
+    it('班多的人分配比例 2 倍，班少的人 0.5 倍', () => {
+      const more = run([makeEmployee(1, { shiftPreference: 'more' }), makeEmployee(2)], oneADay(), { availability: onlyMonToWed, maxIterations: 20000 });
+      expect(days(more)).toEqual([3, 3]);
+      const less = run([makeEmployee(1, { shiftPreference: 'less' }), makeEmployee(2)], oneADay(), { availability: onlyMonToWed, maxIterations: 20000 });
+      expect(days(less)).toEqual([1, 5]);
+      // B 班少時，B 的份額減半，A 的 3 天都排滿
+      const bLess = run([makeEmployee(1), makeEmployee(2, { shiftPreference: 'less' })], oneADay(), { availability: onlyMonToWed, maxIterations: 20000 });
+      expect(days(bLess)).toEqual([3, 3]);
+    });
+
+    it('正職設定班多時優先加班，班少時盡量不加班', () => {
+      // 週一～五各要 2 人、週六 1 人，共 11 個班；兩位正職每週最多 6 天，必須有一人加班
+      const s = oneADay();
+      s.auto.maxDaysPerWeek = 6;
+      s.auto.peaks = [{ days: [0, 1, 2, 3, 4], from: 9, to: 17.5, min: 2 }];
+      for (const [a, b, who] of [['more', 'normal', 1], ['normal', 'more', 2], ['less', 'normal', 2], ['normal', 'less', 1]] as const) {
+        const result = run(
+          [makeEmployee(1, { employmentType: 'FT', shiftPreference: a }), makeEmployee(2, { employmentType: 'FT', shiftPreference: b })],
+          s,
+          { maxIterations: 20000 },
+        );
+        expect(result.issues.filter((i) => i.level === 'error')).toEqual([]);
+        expect(workDays(result, who)).toHaveLength(6);
+        expect(workDays(result, 3 - who)).toHaveLength(5);
+      }
+    });
   });
 
   it('同樣的種子會得到同樣的結果', () => {

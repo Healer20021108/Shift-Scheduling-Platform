@@ -103,6 +103,7 @@ const EMPLOYEE_COLUMNS: [string, string][] = [
   ['min_weekly_hours', 'REAL'],
   ['max_weekly_hours', 'REAL'],
   ['max_days_per_week', 'INTEGER'],
+  ['shift_preference', "TEXT NOT NULL DEFAULT 'normal'"],
 ];
 
 type Row = Record<string, unknown>;
@@ -162,6 +163,7 @@ const toEmployee = (r: Row): Employee => ({
   minWeeklyHours: optNumber(r.min_weekly_hours),
   maxWeeklyHours: optNumber(r.max_weekly_hours),
   maxDaysPerWeek: optNumber(r.max_days_per_week),
+  shiftPreference: r.shift_preference === 'more' || r.shift_preference === 'less' ? r.shift_preference : 'normal',
 });
 
 const toSpecialDay = (r: Row): SpecialDay => ({
@@ -328,6 +330,7 @@ export function createRepo(db: SqlDatabase) {
         min_weekly_hours: e.minWeeklyHours,
         max_weekly_hours: e.maxWeeklyHours,
         max_days_per_week: e.maxDaysPerWeek,
+        shift_preference: e.shiftPreference,
       };
       if (e.id) {
         db.prepare(
@@ -335,16 +338,17 @@ export function createRepo(db: SqlDatabase) {
            hire_date = $hire_date, position = $position, employment_type = $employment_type,
            hourly_wage = $hourly_wage, active = $active, sort_order = $sort_order, skills = $skills,
            can_open = $can_open, can_close = $can_close, min_weekly_hours = $min_weekly_hours,
-           max_weekly_hours = $max_weekly_hours, max_days_per_week = $max_days_per_week WHERE id = $id`,
+           max_weekly_hours = $max_weekly_hours, max_days_per_week = $max_days_per_week,
+           shift_preference = $shift_preference WHERE id = $id`,
         ).run({ ...p, id: e.id });
         return repo.getEmployee(e.id) as Employee;
       }
       const res = db
         .prepare(
           `INSERT INTO employees (store_id, code, name_zh, name_en, hire_date, position, employment_type, hourly_wage, active,
-             sort_order, skills, can_open, can_close, min_weekly_hours, max_weekly_hours, max_days_per_week)
+             sort_order, skills, can_open, can_close, min_weekly_hours, max_weekly_hours, max_days_per_week, shift_preference)
            VALUES ($store_id, $code, $name_zh, $name_en, $hire_date, $position, $employment_type, $hourly_wage, $active,
-             $sort_order, $skills, $can_open, $can_close, $min_weekly_hours, $max_weekly_hours, $max_days_per_week)`,
+             $sort_order, $skills, $can_open, $can_close, $min_weekly_hours, $max_weekly_hours, $max_days_per_week, $shift_preference)`,
         )
         .run(p);
       return repo.getEmployee(Number(res.lastInsertRowid)) as Employee;

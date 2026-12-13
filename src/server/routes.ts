@@ -12,6 +12,7 @@ import {
   type Employee,
   type EntryInput,
   type EntryType,
+  type ShiftPreference,
   type StoreSettings,
   type Store,
 } from '../shared/types';
@@ -235,6 +236,12 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): R
     return n;
   };
 
+  const parsePreference = (v: unknown, old: ShiftPreference | undefined): ShiftPreference => {
+    if (v === undefined) return old ?? 'normal';
+    if (v === 'more' || v === 'less' || v === 'normal') return v;
+    throw new HttpError(400, '排班量應為班多、一般或班少');
+  };
+
   const parseEmployee = (body: Record<string, unknown>, storeId: number, existing?: Employee) => {
     const nameZh = str(body.nameZh, 30);
     const nameEn = str(body.nameEn, 30);
@@ -267,6 +274,7 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): R
       minWeeklyHours,
       maxWeeklyHours,
       maxDaysPerWeek,
+      shiftPreference: parsePreference(body.shiftPreference, existing?.shiftPreference),
     };
   };
 

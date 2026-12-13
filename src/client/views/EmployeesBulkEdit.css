@@ -417,3 +417,21 @@
 .bulk-batch .bulk-apply .position-custom input:not([type='checkbox']) {
   width: 130px;
 }
+
+/* 排班量（班多／一般／班少） */
+.bulk-table td select.bf-pref {
+  width: 84px;
+}
+.bc-pref {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.bc-pref.changed .segmented {
+  box-shadow: 0 0 0 2px #f0c000;
+  border-radius: 8px;
+}

@@ -176,6 +176,7 @@ export function seedIfEmpty(repo: Repo, withDemo: boolean): void {
         minWeeklyHours: null,
         maxWeeklyHours: null,
         maxDaysPerWeek: null,
+        shiftPreference: 'normal',
         ...DEMO_AUTO[i],
       }),
     );
