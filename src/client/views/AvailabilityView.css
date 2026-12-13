@@ -22,3 +22,27 @@
     min-height: 40px;
   }
 }
+
+.av-save-bar {
+  position: sticky;
+  top: calc(54px + env(safe-area-inset-top));
+  z-index: 19;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+.av-save-bar span {
+  font-size: 13px;
+  text-align: center;
+}
+.av-save-bar .pending { color: #915000; }
+.av-save-bar .saved { color: var(--ok); }
+.av-page .av-day { scroll-margin-top: 120px; }
+@media (max-width: 719px) {
+  .av-save-bar { top: 54px; }
+  .av-save-bar .btn { min-height: 40px; }
+}

@@ -91,6 +91,18 @@ describe('可上班月曆', () => {
   const late: DayAvailability = { kind: 'window', from: 17.25, to: 24.75 };
   const none: DayAvailability = { kind: 'none', from: null, to: null };
 
+  it('尚未選日期也能看見返回和儲存狀態，停用的員工只能檢視', () => {
+    const render = (employeeId: number) => renderToStaticMarkup(createElement(AvailabilityView, { employeeId, month: '2026-12' }));
+    const editable = render(1);
+    expect(editable).toContain('返回員工');
+    expect(editable).toContain('role="status"');
+    expect(editable).toMatch(/<button[^>]*disabled[^>]*>儲存並返回/);
+    const inactive = render(2);
+    expect(inactive).toContain('返回員工');
+    expect(inactive).toContain('僅供檢視');
+    expect(inactive).not.toContain('儲存並返回');
+  });
+
   it('停用、跨店或不存在的員工不會誤開其他人的月曆', () => {
     const render = (employeeId: number) => renderToStaticMarkup(createElement(AvailabilityView, { employeeId, month: '2026-12' }));
     expect(render(2)).toContain('E2 的可上班時間');

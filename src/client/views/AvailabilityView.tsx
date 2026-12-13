@@ -29,6 +29,8 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
   const [selected, setSelected] = useState<string[]>([]);
   const [override, setOverride] = useState<DayAvailability | null>(null);
   const [busy, setBusy] = useState(false);
+  const [savedDays, setSavedDays] = useState(0);
+  const [failed, setFailed] = useState(false);
   const reqId = useRef(0);
 
   const load = useCallback(async () => {
@@ -45,11 +47,14 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
   useEffect(() => {
     setAvail(null);
     run(load);
+    return () => { reqId.current++; };
   }, [load, run]);
 
   useEffect(() => {
     setSelected([]);
     setOverride(null);
+    setSavedDays(0);
+    setFailed(false);
   }, [m, emp?.id]);
 
   const view = useMemo(() => {
@@ -76,11 +81,12 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
     );
   }
 
-  const go = (empId: number, month: string) => navigate(`#/calendar/${empId}/${month}`);
   const editable = canEdit && emp.active;
   const toggleDays = (days: string[]) => {
     const removing = days.every((d) => selected.includes(d));
     const next = removing ? selected.filter((d) => !days.includes(d)) : [...new Set([...selected, ...days])].sort();
+    setFailed(false);
+    setSavedDays(0);
     if (!next.length) setOverride(null);
     setSelected(next);
   };
@@ -90,22 +96,47 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
     { label: '週末', days: future.filter(isWeekend) },
     { label: '全部', days: future },
   ];
-  const value = override ?? (view && commonAvailability(selected.map((d) => effectiveAvailability(emp.id, d, view.mine))));
+  const current = view && commonAvailability(selected.map((d) => effectiveAvailability(emp.id, d, view.mine)));
+  const value = override ?? current;
+  const dirty = editable && selected.length > 0 && !!override && (!current || !commonAvailability([current, override]));
+  const canSave = dirty && !busy && !!value && !invalidWindow(value);
+  function saveStatus() {
+    if (!editable) return '僅供檢視';
+    if (!view) return '載入中…';
+    if (busy) return '儲存中…';
+    if (failed) return '儲存失敗，請重試';
+    if (dirty) return '尚未儲存';
+    if (selected.length) return `已選 ${selected.length} 天`;
+    return savedDays ? `已儲存 ${savedDays} 天` : '請先選日期';
+  }
+
+  function leave(target: string) {
+    if (busy || (dirty && !window.confirm('可上班時間尚未儲存，確定放棄變更並離開？'))) return;
+    navigate(target);
+  }
+  const go = (empId: number, month: string) => leave(`#/calendar/${empId}/${month}`);
   const conflicts = value && !invalidWindow(value) ? selected.filter((d) => conflictsWithShift(value, view?.entryOf.get(d))) : [];
 
-  async function apply() {
-    if (!value || !emp || !editable || busy || invalidWindow(value)) return;
+  async function apply(exit: boolean) {
+    if (!canSave || !value || !emp) return;
     const id = reqId.current;
     setBusy(true);
     const ok = await run(() => api.saveAvailability(store!.id, { employeeId: emp.id, dates: selected, kind: value.kind, from: value.from, to: value.to }));
-    if (ok && id === reqId.current) {
+    setBusy(false);
+    if (id !== reqId.current) return;
+    if (ok) {
       const label = availabilityText(value, fmt);
-      notify(`已設定 ${selected.length} 天：${label === '可' ? '全天可以' : label}`);
+      notify(`已儲存 ${selected.length} 天：${label === '可' ? '全天可以' : label}`);
       setSelected([]);
       setOverride(null);
-      await run(load);
-    }
-    setBusy(false);
+      setSavedDays(selected.length);
+      setFailed(false);
+      if (exit) navigate('#/employees');
+      else {
+        // API 回傳選取起迄日間的所有人資料，保留區間以外的紀錄。
+        setAvail((prev) => [...(prev ?? []).filter((a) => a.date < selected[0] || a.date > selected[selected.length - 1]), ...ok]);
+      }
+    } else setFailed(true);
   }
 
   const [y, mo] = m.split('-').map(Number);
@@ -114,6 +145,15 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
 
   return (
     <div className={`page av-page${selecting ? ' selecting' : ''}`}>
+      <div className="av-save-bar no-print">
+        <button className="btn small" disabled={busy} onClick={() => leave('#/employees')}>
+          <Icon name="left" size={15} /> 返回員工
+        </button>
+        <span role="status" className={failed ? 'error-text' : dirty ? 'pending' : savedDays ? 'saved' : ''}>{saveStatus()}</span>
+        {editable && (
+          <button className="btn small primary" disabled={!canSave} onClick={() => apply(true)}>儲存並返回</button>
+        )}
+      </div>
       <div className="toolbar">
         <div className="nav-group">
           <button className="icon-btn" disabled={busy} onClick={() => go(emp.id, addMonths(m, -1))} aria-label="上個月">
@@ -142,7 +182,7 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
             {!emp.active
               ? '員工已停用，重新啟用後才能修改。'
               : editable
-                ? '點日期可多選，點「一」～「日」選整個月的同一星期幾。未填代表全天可，畫休、排休與請假仍優先。'
+                ? '先選日期，再選可上班時段並按「儲存」。可多選，點星期可整月選取。未填視為全天可，休假優先。'
                 : '沒填的日子代表全天都可以。登入管理者後才能修改。'}
           </p>
         </div>
@@ -252,16 +292,16 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
               取消選取
             </button>
           </div>
-          {!value && <p className="hint">原有設定不同，請選擇要統一套用的時段。</p>}
+          {!dirty && <p className="hint">{value ? '目前顯示已儲存的時段，修改後即可儲存。' : '原有設定不同，請選擇要統一套用的時段。'}</p>}
           {conflicts.length > 0 && (
             <p className="error-text" role="status">
               {conflicts.slice(0, 3).map(shortDate).join('、')}{conflicts.length > 3 && `等 ${conflicts.length} 天`} 與已排班衝突，套用後請到週班表調整。
             </p>
           )}
           <div className="ab-body" inert={busy}>
-            <AvailabilityInput value={value} onChange={setOverride} fmt={fmt} minShiftHours={store!.settings.auto.minShiftHours} />
-            <button className="btn primary" onClick={apply} disabled={busy || !value || invalidWindow(value)}>
-              {busy ? '儲存中…' : `套用到這 ${selected.length} 天`}
+            <AvailabilityInput value={value} onChange={(next) => { setFailed(false); setOverride(next); }} fmt={fmt} minShiftHours={store!.settings.auto.minShiftHours} />
+            <button className="btn primary" onClick={() => apply(false)} disabled={!canSave}>
+              {busy ? '儲存中…' : `儲存這 ${selected.length} 天`}
             </button>
           </div>
         </div>
