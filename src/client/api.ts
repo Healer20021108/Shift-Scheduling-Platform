@@ -1,5 +1,5 @@
 import type { LaborMetrics } from '../shared/calc';
-import type { AutoScheduleResult } from '../shared/autoschedule';
+import type { AutoScheduleResult, ProposedShift } from '../shared/autoschedule';
 import type { ScheduleContext } from '../shared/dayEdit';
 import type {
   Availability,
@@ -29,6 +29,10 @@ export type AutoPreview = AutoScheduleResult & {
   context: ScheduleContext;
   /** 前端：單日調整過的天（日期） */
   editedDays?: string[];
+  /** 前端：使用者自己排或改過的班（員工 id|日期） */
+  manual?: string[];
+  /** 前端：還沒自動排班的空白班表 */
+  blank?: boolean;
 };
 
 const TOKEN_KEY = 'shift.token';
@@ -123,8 +127,15 @@ export const api = {
   saveSpecialDays: (storeId: number, body: Omit<SpecialDay, 'storeId' | 'date'> & { dates: string[] }) =>
     request<SpecialDay[]>('PUT', `/stores/${storeId}/special-days`, body),
   deleteSpecialDays: (storeId: number, dates: string[]) => request<void>('DELETE', `/stores/${storeId}/special-days`, { dates }),
-  autoSchedule: (storeId: number, weekStart: string, mode: 'keep' | 'replace', seed?: number) =>
-    request<AutoPreview>('POST', `/stores/${storeId}/auto-schedule`, { weekStart, mode, seed }),
+  /** blank：空白班表讓使用者自己排；fixed：使用者自己排的班，自動排班時保留 */
+  autoSchedule: (
+    storeId: number,
+    weekStart: string,
+    mode: 'keep' | 'replace',
+    seed?: number,
+    opts: { blank?: boolean; fixed?: ProposedShift[] } = {},
+  ) => request<AutoPreview>('POST', `/stores/${storeId}/auto-schedule`, { weekStart, mode, seed, ...opts }),
+  scheduleContext: (storeId: number, weekStart: string) => request<ScheduleContext>('GET', `/stores/${storeId}/schedule-context/${weekStart}`),
   applyAutoSchedule: (storeId: number, { weekStart, shifts, replacedIds, revision, mode }: AutoPreview) =>
     request<{ created: number; skipped: number; removed: number }>('POST', `/stores/${storeId}/auto-schedule/apply`, {
       weekStart,

@@ -2,7 +2,7 @@ import { Router, type Request } from 'express';
 import { settingsError } from '../shared/settings';
 import { autoBreak } from '../shared/calc';
 import { autoSchedule, isPlain, type ProposedShift } from '../shared/autoschedule';
-import { previewTotals } from '../shared/dayEdit';
+import { previewTotals, proposedEntry } from '../shared/dayEdit';
 import { addDays, diffDays, isValidDate, isValidMonth, monthDates, weekdayIndex } from '../shared/dates';
 import {
   normalizeSettings,
@@ -515,20 +515,68 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): R
     revenue: repo.getWeekMeta(s.id, weekStart).revenueForecast,
   });
 
-  /** 產生建議班表（不會寫入資料庫） */
+  /** 使用者自己排、還沒儲存的班（自動排班時當作固定班） */
+  const parseDraftShifts = (raw: unknown, storeId: number, weekStart: string): ProposedShift[] => {
+    if (raw === undefined) return [];
+    if (!Array.isArray(raw) || raw.length > 2000) throw new HttpError(400, '班表資料不正確');
+    const active = new Set(repo.listEmployees(storeId, false).map((e) => e.id));
+    const weekEnd = addDays(weekStart, 6);
+    const seen = new Set<string>();
+    return raw.map((item) => {
+      const employeeId = intParam(item?.employeeId, '員工');
+      const date = dateParam(item?.date);
+      const start = optNum(item?.start);
+      const end = optNum(item?.end);
+      if (!active.has(employeeId) || date < weekStart || date > weekEnd) throw new HttpError(400, '班表資料不正確');
+      if (start === null || end === null || start < 0 || start > 24 || end > 30 || end <= start || !isQuarterHour(start) || !isQuarterHour(end)) {
+        throw new HttpError(400, '班表時間不正確');
+      }
+      const k = `${employeeId}|${date}`;
+      if (seen.has(k)) throw new HttpError(400, '同一位員工同一天只能排一個班');
+      seen.add(k);
+      return { employeeId, date, start, end };
+    });
+  };
+
+  /**
+   * 產生班表預覽（不會寫入資料庫）
+   * - blank：不自動排，回傳空白班表（只保留原本的班），讓使用者自己排
+   * - fixed：使用者自己排的班，自動排班時保留不動，只排其他空格
+   */
   r.post('/stores/:storeId/auto-schedule', (req, res) => {
     const s = store(req);
     const weekStart = weekParam(req.body?.weekStart);
     const mode = req.body?.mode === 'replace' ? 'replace' : 'keep';
     const seed = Number.isInteger(req.body?.seed) ? req.body.seed : Math.floor(Math.random() * 1e9);
+    const blank = req.body?.blank === true;
     const error = settingsError(s.settings);
     if (error) throw new HttpError(400, '請先調整門市設定，' + error);
     const inputs = scheduleInputs(s, weekStart);
+    // 草稿期間週班表上同一格已經有班或休假：以週班表為準，草稿的班拿掉
+    const taken = new Set(
+      inputs.entries.filter((e) => e.employeeId !== null && !(mode === 'replace' && isPlain(e))).map((e) => `${e.employeeId}|${e.date}`),
+    );
+    const fixed = parseDraftShifts(req.body?.fixed, s.id, weekStart).filter((sh) => !taken.has(`${sh.employeeId}|${sh.date}`));
     const revision = scheduleRevision(inputs);
-    const result = autoSchedule({ ...inputs, employees: inputs.employees.filter((e) => e.active), mode, seed, timeLimitMs: 1500 });
-    const totals = previewTotals(inputs, result.shifts, result.replacedIds);
+    const result = autoSchedule({
+      ...inputs,
+      entries: [...inputs.entries, ...fixed.map((sh, k) => proposedEntry(sh, -(k + 1), s.id))],
+      employees: inputs.employees.filter((e) => e.active),
+      mode,
+      seed,
+      timeLimitMs: 1500,
+      evaluateOnly: blank,
+    });
+    const shifts = [...fixed, ...result.shifts];
+    const totals = previewTotals(inputs, shifts, result.replacedIds);
     // context：前端單日調整時，用同一份資料即時檢查，不必再問伺服器
-    res.json({ ...result, ...totals, seed, mode, weekStart, revision, context: inputs });
+    res.json({ ...result, shifts, ...totals, seed, mode, weekStart, revision, context: inputs });
+  });
+
+  /** 週班表的單日調整：可上班時間、前後週的班等，前端用來列出誰可以上班 */
+  r.get('/stores/:storeId/schedule-context/:weekStart', (req, res) => {
+    const s = store(req);
+    res.json(scheduleInputs(s, weekParam(req.params.weekStart)));
   });
 
   /** 套用建議班表 */

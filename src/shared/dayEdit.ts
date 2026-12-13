@@ -234,6 +234,23 @@ export function fitShift(
   return { start, end, full: start === wanted.start && end === wanted.end };
 }
 
+/** 單日調整的動作；預覽在前端套用，週班表則直接存檔 */
+export type DayAction =
+  | { type: 'time'; employeeId: number; date: string; start: number; end: number }
+  | { type: 'remove'; employeeId: number; date: string }
+  | { type: 'add'; employeeId: number; date: string; start: number; end: number }
+  | { type: 'replace'; from: number; employeeId: number; date: string; start: number; end: number };
+
+export function applyDayAction(shifts: ProposedShift[], a: DayAction): ProposedShift[] {
+  const drop = a.type === 'replace' ? a.from : a.employeeId;
+  const rest = shifts.filter((s) => !(s.date === a.date && s.employeeId === drop));
+  if (a.type === 'remove') return rest;
+  const added = { employeeId: a.employeeId, date: a.date, start: a.start, end: a.end };
+  // 改時間時保留原本的位置，預覽表與清單的順序才不會跳動
+  if (a.type === 'time') return shifts.map((s) => (s.date === a.date && s.employeeId === a.employeeId ? added : s));
+  return [...rest.filter((s) => !(s.date === a.date && s.employeeId === a.employeeId)), added];
+}
+
 /** 這個班扣掉休息後的工時 */
 export function shiftHours(start: number, end: number, settings: StoreSettings): number {
   return end - start - autoBreak(end - start, settings);
@@ -256,6 +273,7 @@ export function firstGap(ctx: ScheduleContext, shifts: ProposedShift[], replaced
       to = t + 0.5;
     } else if (from >= 0) break;
   }
-  if (from < 0) return { start, end: Math.min(end, start + ctx.settings.auto.maxShiftHours) };
-  return { start: from, end: to };
+  const max = ctx.settings.auto.maxShiftHours;
+  if (from < 0) return { start, end: Math.min(end, start + max) };
+  return { start: from, end: Math.min(to, from + max) };
 }

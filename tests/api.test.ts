@@ -180,6 +180,51 @@ describe('API', () => {
     expect(day.data.entries).toEqual([updated.data, guest]);
   });
 
+  it('自己排：空白班表、保留自己排的班再自動排、單日調整的資料', async () => {
+    const weekStart = '2028-06-05';
+    const shop = (await call('POST', '/stores', { name: '自己排分店' }, token)).data;
+    const url = '/stores/' + shop.id;
+    const ids: number[] = [];
+    for (const n of ['甲', '乙', '丙', '丁']) ids.push((await call('POST', url + '/employees', { nameZh: n }, token)).data.id);
+    const off = (await call('PUT', url + '/entries', { type: 'off_request', date: '2028-06-07', employeeId: ids[3] }, token)).data;
+
+    const blank = await call('POST', url + '/auto-schedule', { weekStart, mode: 'keep', blank: true }, token);
+    expect(blank.status).toBe(200);
+    expect(blank.data.shifts).toEqual([]);
+    expect(blank.data.issues.some((i: { level: string }) => i.level === 'error')).toBe(true);
+    expect(blank.data.context.weekStart).toBe(weekStart);
+
+    // 自己排的班：只檢查不排；自動排班時保留
+    const mine = { employeeId: ids[0], date: weekStart, start: 10, end: 16 };
+    const checked = await call('POST', url + '/auto-schedule', { weekStart, blank: true, fixed: [mine] }, token);
+    expect(checked.data.shifts).toEqual([mine]);
+    expect(checked.data.employees.find((e: { employeeId: number }) => e.employeeId === ids[0]).hours).toBeGreaterThan(0);
+    const filled = await call('POST', url + '/auto-schedule', { weekStart, fixed: [mine], seed: 7 }, token);
+    expect(filled.data.shifts[0]).toEqual(mine);
+    expect(filled.data.shifts.filter((x: { employeeId: number; date: string }) => x.employeeId === ids[0] && x.date === weekStart)).toHaveLength(1);
+    expect(filled.data.shifts.length).toBeGreaterThan(5);
+
+    // 週班表上同一格已經有休假：以週班表為準
+    const clash = await call('POST', url + '/auto-schedule', { weekStart, blank: true, fixed: [{ ...mine, employeeId: ids[3], date: off.date }] }, token);
+    expect(clash.data.shifts).toEqual([]);
+
+    const bad = (fixed: unknown) => call('POST', url + '/auto-schedule', { weekStart, blank: true, fixed }, token);
+    expect((await bad([{ ...mine, date: '2028-06-12' }])).status).toBe(400);
+    expect((await bad([{ ...mine, start: 10.1 }])).status).toBe(400);
+    expect((await bad([mine, { ...mine, start: 17, end: 21 }])).status).toBe(400);
+    expect((await bad('x')).status).toBe(400);
+
+    const applied = await call('POST', url + '/auto-schedule/apply', filled.data, token);
+    expect(applied.data.created).toBe(filled.data.shifts.length);
+
+    const ctx = await call('GET', `${url}/schedule-context/${weekStart}`);
+    expect(ctx.status).toBe(200);
+    expect(ctx.data.weekStart).toBe(weekStart);
+    expect(ctx.data.employees.map((e: { id: number }) => e.id)).toEqual(ids);
+    expect(ctx.data.entries.filter((e: { type: string }) => e.type === 'shift')).toHaveLength(filled.data.shifts.length);
+    expect((await call('GET', `${url}/schedule-context/2028-06-06`)).status).toBe(400);
+  });
+
   it('自動排班：產生建議、套用', async () => {
     for (const n of ['丙', '丁', '戊', '己', '庚']) await call('POST', '/stores/1/employees', { nameZh: n }, token);
     const gen = await call('POST', '/stores/1/auto-schedule', { weekStart: '2027-01-04', mode: 'keep', seed: 3 }, token);
