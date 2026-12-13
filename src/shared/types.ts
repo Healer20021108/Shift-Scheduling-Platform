@@ -132,6 +132,18 @@ export interface Store {
 
 export type EmploymentType = 'FT' | 'PT';
 
+/**
+ * 自動排班的排班量：normal = 依給的班（可上班時數）按比例公平分配；
+ * more = 班多（分配比例 2 倍，正職較願意加班）；less = 班少（0.5 倍，正職盡量不加班）
+ */
+export type ShiftPreference = 'more' | 'normal' | 'less';
+
+export const SHIFT_PREFERENCE_LABEL: Record<ShiftPreference, string> = {
+  more: '班多',
+  normal: '一般',
+  less: '班少',
+};
+
 export interface Employee {
   id: number;
   storeId: number;
@@ -152,6 +164,8 @@ export interface Employee {
   minWeeklyHours: number | null;
   maxWeeklyHours: number | null;
   maxDaysPerWeek: number | null;
+  /** 自動排班時多給或少給班，預設 normal */
+  shiftPreference: ShiftPreference;
 }
 
 export interface Entry {

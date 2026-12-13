@@ -33,5 +33,9 @@ describe('員工大量編輯', () => {
     expect(removed.map((r) => r.skills)).toEqual([['值班'], [], []]);
     expect(applyBatch(rows, picked, { field: 'canClose', value: false }).map((r) => r.canClose)).toEqual([false, false, true]);
     expect(applyBatch(rows, picked, { field: 'employmentType', value: 'FT' })[2]).toBe(rows[2]);
+    const more = applyBatch(rows, picked, { field: 'shiftPreference', value: 'more' });
+    expect(more.map((r) => r.shiftPreference)).toEqual(['more', 'more', 'normal']);
+    expect(changedFields(more[0], rows[0])).toEqual(['shiftPreference']);
+    expect(checkRow(more[0], settings).payload).toMatchObject({ shiftPreference: 'more' });
   });
 });

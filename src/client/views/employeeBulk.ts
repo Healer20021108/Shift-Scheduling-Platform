@@ -1,5 +1,5 @@
 import { isValidDate } from '../../shared/dates';
-import type { Employee, EmploymentType, StoreSettings } from '../../shared/types';
+import type { Employee, EmploymentType, ShiftPreference, StoreSettings } from '../../shared/types';
 import { employeeInputs } from './employeeInputs';
 
 /** 大量編輯中一位員工的草稿；數字欄位保留輸入文字，方便顯示錯誤 */
@@ -18,6 +18,7 @@ export interface BulkRow {
   minH: string;
   maxH: string;
   maxD: string;
+  shiftPreference: ShiftPreference;
 }
 
 export type BulkField = Exclude<keyof BulkRow, 'id'>;
@@ -36,6 +37,7 @@ export const FIELD_LABEL: Record<BulkField, string> = {
   minH: '每週最低工時',
   maxH: '每週最高工時',
   maxD: '每週最多天數',
+  shiftPreference: '排班量',
 };
 
 const numText = (n: number | null) => (n === null ? '' : String(n));
@@ -56,6 +58,7 @@ export function toRow(e: Employee): BulkRow {
     minH: numText(e.minWeeklyHours),
     maxH: numText(e.maxWeeklyHours),
     maxD: numText(e.maxDaysPerWeek),
+    shiftPreference: e.shiftPreference,
   };
 }
 
@@ -104,6 +107,7 @@ export function checkRow(row: BulkRow, settings: StoreSettings) {
       canOpen: row.canOpen,
       canClose: row.canClose,
       skills: row.skills,
+      shiftPreference: row.shiftPreference,
       ...values,
     } satisfies Partial<Employee> & { id: number },
   };
@@ -113,6 +117,7 @@ export function checkRow(row: BulkRow, settings: StoreSettings) {
 export type BatchAction =
   | { field: 'employmentType'; value: EmploymentType }
   | { field: 'canOpen' | 'canClose'; value: boolean }
+  | { field: 'shiftPreference'; value: ShiftPreference }
   | { field: 'addSkill' | 'removeSkill'; value: string }
   | { field: 'position' | 'wage' | 'minH' | 'maxH' | 'maxD'; value: string };
 

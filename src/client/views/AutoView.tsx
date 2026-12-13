@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { effectiveAvailability, employeeLimits, isPlain } from '../../shared/autoschedule';
+import { effectiveAvailability, employeeLimits, isPlain, type ProposedShift } from '../../shared/autoschedule';
+import { reviewPreview } from '../../shared/dayEdit';
 import { isWorking, shortName } from '../../shared/calc';
 import { WEEKDAY_ZH, addDays, isValidDate, isWeekend, shortDate, startOfWeek, todayLocal, weekDates } from '../../shared/dates';
 import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
-import type { Availability, DayAvailability, Employee, Entry, SpecialDay } from '../../shared/types';
+import { SHIFT_PREFERENCE_LABEL, type Availability, type DayAvailability, type Employee, type Entry, type SpecialDay } from '../../shared/types';
 import { api, type AutoPreview } from '../api';
 import { useApp } from '../context';
 import { navigate, useIsPhone } from '../hooks';
@@ -12,6 +13,8 @@ import { AvailabilityInput, availabilityText, invalidWindow } from '../component
 import { OFF_LABEL } from '../components/shift';
 import { SpecialBadge, dateRangeLabel, specialNeedText } from '../components/specialDays';
 import { Empty, Icon, Modal } from '../components/ui';
+import { PreferenceChip } from '../components/shiftPreference';
+import { DayEditor } from './DayEditor';
 
 interface AvTarget {
   employee: Employee;
@@ -33,6 +36,10 @@ export function AutoView({ date }: { date: string | null }) {
   const [editing, setEditing] = useState<AvTarget | null>(null);
   const [mode, setMode] = useState<'keep' | 'replace'>('keep');
   const [preview, setPreview] = useState<AutoPreview | null>(null);
+  /** 自動排出來、還沒手動調整的版本（復原用） */
+  const [base, setBase] = useState<AutoPreview | null>(null);
+  const [dayEdit, setDayEdit] = useState<{ date: string; focus: number | null } | null>(null);
+  const closeDayEdit = useCallback(() => setDayEdit(null), []);
   const [busy, setBusy] = useState(false);
   const reqId = useRef(0);
 
@@ -52,6 +59,8 @@ export function AutoView({ date }: { date: string | null }) {
     setMode('keep');
     setEntries(null);
     setPreview(null);
+    setBase(null);
+    setDayEdit(null);
     setEditing(null);
     setBusy(false);
     run(load);
@@ -70,17 +79,55 @@ export function AutoView({ date }: { date: string | null }) {
   const limitedCount = new Set(overrides.filter((av) => activeIds.has(av.employeeId) && av.kind !== 'any').map((av) => av.employeeId)).size;
 
   function changeMode(next: 'keep' | 'replace') {
+    if (!dropEdits()) return;
     setMode(next);
     setPreview(null);
   }
 
+  /** 有單日調整時先確認，避免重新產生或放棄時弄丟 */
+  function dropEdits() {
+    return !preview?.editedDays?.length || window.confirm('單日調整過的內容會消失，確定？');
+  }
+
   async function generate(seed?: number) {
+    if (!dropEdits()) return;
     const id = reqId.current;
     setBusy(true);
+    setDayEdit(null);
     const r = await run(() => api.autoSchedule(store!.id, weekStart, mode, seed));
     if (id !== reqId.current) return;
     setBusy(false);
     setPreview(r ?? null);
+    setBase(r ?? null);
+  }
+
+  /** 單日調整：換掉建議的班後，重新檢查整週（不重新排班） */
+  function editShifts(shifts: ProposedShift[]) {
+    if (!preview || !base) return;
+    const review = reviewPreview(preview.context, shifts, preview.replacedIds);
+    const sig = (list: ProposedShift[], d: string) =>
+      list.filter((x) => x.date === d).map((x) => `${x.employeeId}|${x.start}|${x.end}`).sort().join(',');
+    const original = new Map(base.employees.map((st) => [st.employeeId, st]));
+    setPreview({
+      ...preview,
+      shifts,
+      issues: review.issues,
+      totalHours: review.totalHours,
+      score: review.score,
+      metrics: review.metrics,
+      dayHours: review.dayHours,
+      // 給的班與公平工時看的是自動排班時的條件，不因手動調整改變
+      employees: review.employees.map((st) => {
+        const o = original.get(st.employeeId);
+        return o ? { ...st, capacity: o.capacity, offeredHours: o.offeredHours, fairHours: o.fairHours } : st;
+      }),
+      editedDays: dates.filter((d) => sig(shifts, d) !== sig(base.shifts, d)),
+    });
+  }
+
+  function resetDay(date: string) {
+    if (!preview || !base) return;
+    editShifts([...preview.shifts.filter((x) => x.date !== date), ...base.shifts.filter((x) => x.date === date)]);
   }
 
   async function apply() {
@@ -178,9 +225,27 @@ export function AutoView({ date }: { date: string | null }) {
               fmt={fmt}
               isPhone={isPhone}
               busy={busy}
+              baseShifts={base?.shifts ?? []}
+              onOpenDay={(d, focus = null) => setDayEdit({ date: d, focus })}
               onApply={apply}
               onAnother={() => generate()}
-              onDiscard={() => setPreview(null)}
+              onDiscard={() => dropEdits() && setPreview(null)}
+            />
+          )}
+
+          {preview && dayEdit && preview.mode === mode && preview.weekStart === weekStart && canEdit && (
+            <DayEditor
+              key={String(dayEdit.focus)}
+              preview={preview}
+              dates={dates}
+              date={dayEdit.date}
+              focus={dayEdit.focus}
+              fmt={fmt}
+              edited={!!preview.editedDays?.includes(dayEdit.date)}
+              onDate={(d) => setDayEdit({ date: d, focus: null })}
+              onChange={editShifts}
+              onReset={() => resetDay(dayEdit.date)}
+              onClose={closeDayEdit}
             />
           )}
 
@@ -284,6 +349,13 @@ export function AutoView({ date }: { date: string | null }) {
           <b>班別</b>每班 {rules.minShiftHours}–{rules.maxShiftHours} 小時，每週最多 {rules.maxDaysPerWeek} 天；正職 {rules.ftMinHours}–{rules.ftMaxHours} 小時，兼職最多{' '}
           {rules.ptMaxHours} 小時
         </li>
+        <li>
+          <b>公平</b>兼職工時依每個人給的班（可上班時數）按比例分配，給得多的人排得多
+          {(['more', 'less'] as const).map((p) => {
+            const names = allEmployees.filter((e) => e.active && e.shiftPreference === p).map(shortName);
+            return names.length ? <span key={p}>；{SHIFT_PREFERENCE_LABEL[p]}：{names.join('、')}</span> : null;
+          })}
+        </li>
         {rules.conflicts.length > 0 && (
           <li>
             <b>不同班</b>
@@ -358,6 +430,7 @@ function AvailabilityGrid({
                   {emp.employmentType === 'FT' ? '正職' : '兼職'} {lim.minHours ? `${lim.minHours}–` : '≤'}
                   {lim.maxHours}h
                 </span>
+                <PreferenceChip value={emp.shiftPreference} />
               </div>
               <div className="pc-days">
                 {dates.map((d, di) => {
@@ -412,6 +485,7 @@ function AvailabilityGrid({
                     {lim.maxHours}h · {lim.maxDays}天
                     {!emp.canOpen && ' · 不開'}
                     {!emp.canClose && ' · 不收'}
+                    {emp.shiftPreference !== 'normal' && <> <PreferenceChip value={emp.shiftPreference} /></>}
                   </div>
                 </th>
                 {dates.map((d) => {
@@ -523,6 +597,8 @@ function PreviewPanel({
   fmt,
   isPhone,
   busy,
+  baseShifts,
+  onOpenDay,
   onApply,
   onAnother,
   onDiscard,
@@ -534,6 +610,8 @@ function PreviewPanel({
   fmt: TimeFormat;
   isPhone: boolean;
   busy: boolean;
+  baseShifts: ProposedShift[];
+  onOpenDay: (date: string, focus?: number | null) => void;
   onApply: () => void;
   onAnother: () => void;
   onDiscard: () => void;
@@ -556,9 +634,12 @@ function PreviewPanel({
     </li>
   ));
 
+  const original = new Set(baseShifts.map((x) => `${x.employeeId}|${x.date}|${x.start}|${x.end}`));
+  const edited = new Set(preview.editedDays ?? []);
+  const dayErrors = new Set(errors.map((i) => i.date));
   const cellOf = (emp: Employee, d: string) => {
     const p = proposed.get(`${emp.id}|${d}`);
-    if (p) return { kind: 'new' as const, start: p.start, end: p.end };
+    if (p) return { kind: 'new' as const, start: p.start, end: p.end, changed: !original.has(`${emp.id}|${d}|${p.start}|${p.end}`) };
     const e = entryOf.get(`${emp.id}|${d}`);
     if (!e || replaced.has(e.id)) return null;
     if (isWorking(e)) return { kind: 'kept' as const, start: e.start as number, end: e.end as number, entry: e };
@@ -601,6 +682,23 @@ function PreviewPanel({
         </div>
       )}
 
+      <div className="preview-day-bar no-print" role="group" aria-label="單日調整">
+        <span className="label">單日調整</span>
+        {dates.map((d, di) => (
+          <button
+            key={d}
+            type="button"
+            className={`${edited.has(d) ? 'edited' : ''}${dayErrors.has(d) ? ' has-error' : ''}`}
+            onClick={() => onOpenDay(d)}
+            aria-label={`調整 ${shortDate(d)}（${WEEKDAY_ZH[di]}）${edited.has(d) ? '，已調整' : ''}${dayErrors.has(d) ? '，有問題' : ''}`}
+            title={`${shortDate(d)}：換人、改時間或加一個班`}
+          >
+            {WEEKDAY_ZH[di]}
+          </button>
+        ))}
+        <span className="muted">{isPhone ? '點日期或格子' : '點日期、表頭或格子'}可以換人、改時間</span>
+      </div>
+
       {isPhone ? (
         <ul className="person-list">
           {employees.map((emp) => {
@@ -609,6 +707,7 @@ function PreviewPanel({
               <li key={emp.id} className="person-card flat">
                 <div className="pc-head">
                   <span className="si-name">{shortName(emp)}</span>
+                  <PreferenceChip value={emp.shiftPreference} />
                   <span className="muted">
                     開{st?.opens ?? 0} 收{st?.closes ?? 0}
                   </span>
@@ -618,7 +717,13 @@ function PreviewPanel({
                   {dates.map((d, di) => {
                     const c = cellOf(emp, d);
                     return (
-                      <div key={d} className={`pc-day ${c ? `pv-${c.kind}` : ''}${c?.kind === 'off' ? ` has-${c.entry.type}` : ''}${isWeekend(d) ? ' weekend' : ''}`}>
+                      <button
+                        type="button"
+                        key={d}
+                        className={`pc-day ${c ? `pv-${c.kind}` : ''}${c?.kind === 'off' ? ` has-${c.entry.type}` : ''}${isWeekend(d) ? ' weekend' : ''}${c?.kind === 'new' && c.changed ? ' pv-changed' : ''}`}
+                        onClick={() => onOpenDay(d, emp.id)}
+                        aria-label={`調整 ${shortDate(d)} ${shortName(emp)}`}
+                      >
                         <span className="wd">{WEEKDAY_ZH[di]}</span>
                         {c && c.kind !== 'off' ? (
                           <>
@@ -628,7 +733,7 @@ function PreviewPanel({
                         ) : (
                           <span className="t off">{c?.kind === 'off' ? OFF_LABEL[c.entry.type]?.short : ''}</span>
                         )}
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -644,8 +749,10 @@ function PreviewPanel({
                 <th className="sticky-col corner">員工</th>
                 {dates.map((d, di) => (
                   <th key={d} className={isWeekend(d) ? 'weekend' : ''}>
-                    <div className="th-day">{WEEKDAY_ZH[di]}</div>
-                    <div className="th-date">{shortDate(d)}</div>
+                    <button type="button" className="th-edit" onClick={() => onOpenDay(d)} title="單日調整：換人、改時間或加一個班">
+                      <div className="th-day">{WEEKDAY_ZH[di]}</div>
+                      <div className="th-date">{shortDate(d)}</div>
+                    </button>
                   </th>
                 ))}
                 <th className="total-col">工時</th>
@@ -660,18 +767,26 @@ function PreviewPanel({
                   <tr key={emp.id}>
                     <th className="sticky-col emp-cell">
                       <div className="emp-name">{shortName(emp)}</div>
-                      <div className="emp-sub">{emp.employmentType === 'FT' ? '正職' : '兼職'}</div>
+                      <div className="emp-sub">
+                        {emp.employmentType === 'FT' ? '正職' : '兼職'}
+                        {emp.shiftPreference !== 'normal' && <> <PreferenceChip value={emp.shiftPreference} /></>}
+                      </div>
                     </th>
                     {dates.map((d) => {
                       const c = cellOf(emp, d);
                       return (
-                        <td key={d} className={c ? `pv-${c.kind}${c.kind === 'off' ? ` has-${c.entry.type}` : ''}` : ''}>
+                        <td
+                          key={d}
+                          className={`pv-click${c ? ` pv-${c.kind}${c.kind === 'off' ? ` has-${c.entry.type}` : ''}` : ''}`}
+                          onClick={() => onOpenDay(d, emp.id)}
+                        >
                           {c && c.kind !== 'off' ? (
                             <div className="pv-cell">
                               <span>
                                 {formatTime(c.start, fmt)}–{formatTime(c.end, fmt)}
                               </span>
                               {c.kind === 'kept' && <small>原本的班</small>}
+                              {c.kind === 'new' && c.changed && <small className="pv-edited">手動調整</small>}
                             </div>
                           ) : c?.kind === 'off' ? (
                             <div className="pv-cell off">{OFF_LABEL[c.entry.type]?.short}</div>
@@ -679,7 +794,7 @@ function PreviewPanel({
                         </td>
                       );
                     })}
-                    <td className={`total-col${st && st.hours < st.minHours - 0.01 ? ' mismatch' : ''}`} title={st ? `範圍 ${st.minHours}–${st.maxHours} 小時` : ''}>
+                    <td className={`total-col${st && st.hours < st.minHours - 0.01 ? ' mismatch' : ''}`} title={st ? hoursTip(st) : ''}>
                       {formatHours(st?.hours ?? 0)}
                       <small className="range">
                         {st?.minHours ? `${st.minHours}–` : '≤'}
@@ -738,4 +853,12 @@ function PreviewPanel({
       </div>
     </section>
   );
+}
+
+/** 預覽工時欄的說明：範圍，以及兼職依給的班算出的公平工時 */
+function hoursTip(st: AutoPreview['employees'][number]) {
+  const range = `範圍 ${st.minHours ? `${st.minHours}–` : '≤ '}${st.maxHours} 小時`;
+  if (st.fairHours === null) return range;
+  const pref = st.shiftPreference === 'normal' ? '' : `（${SHIFT_PREFERENCE_LABEL[st.shiftPreference]}）`;
+  return `${range}\n給的班 ${formatHours(st.offeredHours)} 小時，公平分配約 ${formatHours(st.fairHours)} 小時${pref}`;
 }

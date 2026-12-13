@@ -2903,3 +2903,13 @@ th .special-badge {
   .pc-days { gap: 2px; grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .pc-day .t { font-size: 10.5px; }
 }
+
+/* 排班量：班多／班少 */
+.chip-pref-more {
+  background: #e1f5e6;
+  color: var(--ok);
+}
+.chip-pref-less {
+  background: #fff1dc;
+  color: #a35c00;
+}

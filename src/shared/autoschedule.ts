@@ -8,11 +8,13 @@
  * 硬性規則：到職日、可上班時間、畫休／排休／請假、不能開店／收店、最短／最長班、
  * 工時上限、每週天數上限、兩班間隔 11 小時、連續上班不超過 6 天、不能同班的人。
  * 盡量滿足：開店／收店人數與能力、各時段人力（含特殊日加開的人力）、值班能力、最低工時、要一起上班／一起休假的人。
- * 公平：兼職工時盡量平均（在各自上限內），開店、收店、週末班依上班天數平均分配。
+ * 公平（立足點平等）：兼職工時依每個人「給的班」（可上班時數）按比例分配，給得多的人排得多，
+ * 不是每個人一樣多；員工設定「班多」「班少」時，分配比例乘上 2 倍或 0.5 倍。
+ * 開店、收店、週末班依上班天數平均分配。
  */
 import { autoBreak, entryHours, isInStore, isWorking, MAX_CONSECUTIVE_DAYS, MIN_REST_HOURS, staffingDemand, staffingStep } from './calc';
 import { diffDays, weekDates } from './dates';
-import { formatTime } from './time';
+import { formatHours, formatTime } from './time';
 import {
   ALL_DAY,
   type AutoRules,
@@ -21,6 +23,7 @@ import {
   type Employee,
   type EmployeePair,
   type Entry,
+  type ShiftPreference,
   type SpecialDay,
   type StoreSettings,
 } from './types';
@@ -39,6 +42,11 @@ export interface AutoScheduleInput {
   /** keep：保留本週已排的班，只排空白；replace：重排本週一般班（保留畫休、外派、訓練、支援人員） */
   mode: 'keep' | 'replace';
   seed?: number;
+  /**
+   * 只檢查、不排班：用在手動調整過的建議班表。
+   * 呼叫端把建議的班當成 id 為負數的班放進 entries，這裡只重新計算提醒與統計。
+   */
+  evaluateOnly?: boolean;
   timeLimitMs?: number;
   maxIterations?: number;
 }
@@ -69,6 +77,11 @@ export interface AutoEmployeeStat {
   weekendDays: number;
   /** 本週最多可以排到的工時（依可上班時間估算） */
   capacity: number;
+  /** 本週給的班：每個可上班日最長可排的工時加總（不受每週天數、工時上限影響） */
+  offeredHours: number;
+  /** 依給的班按比例算出的公平工時；正職或沒有可排的格子時為 null */
+  fairHours: number | null;
+  shiftPreference: ShiftPreference;
 }
 
 export interface AutoScheduleResult {
@@ -97,6 +110,11 @@ const W = {
   PAIR: 250, // 要一起上班／一起休假，每一天沒對齊
   PAIR_TIME: 50, // 要一起上班，時數較少的人每 1 小時不在另一人的班內
 };
+
+/** 班多／班少：兼職公平工時的分配比例 */
+export const SHARE_WEIGHT: Record<ShiftPreference, number> = { more: 2, normal: 1, less: 0.5 };
+/** 班多／班少：正職超過最低工時（加班）的成本倍數 */
+const FT_OVER_SCALE: Record<ShiftPreference, number> = { more: 0.25, normal: 1, less: 3 };
 
 export const MIN_REST = MIN_REST_HOURS;
 export const MAX_CONSECUTIVE = MAX_CONSECUTIVE_DAYS;
@@ -138,6 +156,8 @@ interface Shift {
   h: number;
   /** 是否算入本店人力 */
   inStore: boolean;
+  /** 手動調整的建議班（evaluateOnly），提醒文字用「這個班」而不是「保留班」 */
+  proposed?: boolean;
 }
 
 interface Cand {
@@ -180,6 +200,9 @@ interface EmpInfo {
   canOpen: boolean;
   canClose: boolean;
   capacity: number;
+  /** 給的班（可上班時數），兼職公平分配的依據 */
+  offered: number;
+  pref: ShiftPreference;
 }
 
 interface Cell {
@@ -252,6 +275,8 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
       canOpen: emp.canOpen,
       canClose: emp.canClose,
       capacity: 0,
+      offered: 0,
+      pref: emp.shiftPreference ?? 'normal',
     };
   });
 
@@ -316,7 +341,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     }
     const s = entry.start as number;
     const e = entry.end as number;
-    fixed[i][d] = { s, e, h: entryHours(entry, settings), inStore: coverage };
+    fixed[i][d] = { s, e, h: entryHours(entry, settings), inStore: coverage, proposed: entry.id < 0 };
     if (coverage) addFixedCoverage(d, entry, emps[i]);
   }
 
@@ -353,21 +378,32 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     const perDayMax: number[] = [];
     for (let d = 0; d < 7; d++) {
       const day = days[d];
-      if (day.closed || blocked[i][d] || fixed[i][d]) continue;
-      if (fixedDays >= info.maxDays || fixedHours >= info.maxHours) continue;
+      // 給的班：已排的班照實計入；其他日子算當天最長可排的工時。
+      // 每週天數、工時上限是排班的限制，不影響「給了多少班」。
+      const kept = fixed[i][d];
+      if (kept) {
+        info.offered += kept.h;
+        continue;
+      }
+      if (day.closed || blocked[i][d]) continue;
       const window = windowFor(info, day);
-      if (!window || adjacentDays(i, d, -1, fixedAt) + adjacentDays(i, d, 1, fixedAt) >= MAX_CONSECUTIVE) continue;
+      if (!window) continue;
       const before = fixedAt(i, d - 1);
       const after = fixedAt(i, d + 1);
       const ws = ceilHalf(Math.max(earliest(info, day), window.start, before ? before.e - 24 + MIN_REST : 0));
       const we = floorHalf(Math.min(latest(info, day), window.end, after ? 24 + after.s - MIN_REST : 30));
-      const cands: Cand[] = [];
+      const all: Cand[] = [];
       for (let s = ws; s <= 24 && s <= we - rules.minShiftHours + 1e-9; s += 0.5) {
         for (let e = s + ceilHalf(rules.minShiftHours); e <= Math.min(we, s + rules.maxShiftHours) + 1e-9; e += 0.5) {
           const h = hoursOf(s, e);
-          if (h > 0 && h + fixedHours <= info.maxHours + 1e-9) cands.push({ s, e, h });
+          if (h > 0) all.push({ s, e, h });
         }
       }
+      if (!all.length) continue;
+      info.offered += Math.max(...all.map((c) => c.h));
+      if (fixedDays >= info.maxDays || fixedHours >= info.maxHours) continue;
+      if (adjacentDays(i, d, -1, fixedAt) + adjacentDays(i, d, 1, fixedAt) >= MAX_CONSECUTIVE) continue;
+      const cands = all.filter((c) => c.h + fixedHours <= info.maxHours + 1e-9);
       if (!cands.length) continue;
       const index = new Map(cands.map((c, k) => [key(c.s, c.e), k]));
       cellAt[i][d] = cells.length;
@@ -515,7 +551,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     }
     cost += shifts * W.SHIFT;
     if (hours < info.minHours - 1e-9) cost += W.MIN * (info.minHours - hours);
-    if (info.ft && hours > info.minHours) cost += W.FT_OVER * (hours - info.minHours);
+    if (info.ft && hours > info.minHours) cost += W.FT_OVER * FT_OVER_SCALE[info.pref] * (hours - info.minHours);
 
     H[i] = hours;
     DY[i] = workDays;
@@ -530,7 +566,14 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
   const closeIdx = infos.map((info, i) => (info.canClose && cellAt[i].some((c) => c >= 0) ? i : -1)).filter((i) => i >= 0);
   const anyIdx = infos.map((_, i) => (cellAt[i].some((c) => c >= 0) ? i : -1)).filter((i) => i >= 0);
 
-  /** 兼職工時的公平值：大家盡量一樣多，但不超過各自上限、不低於各自下限 */
+  /**
+   * 兼職工時的公平值（立足點平等）：
+   * 依每個人給的班按比例分配目前兼職的總工時（班多 2 倍、班少 0.5 倍），
+   * 例如 A 給 3 天、B 給 7 天，共要排 6 天班時，大約是 A 2 天、B 4 天，而不是各 3 天。
+   * 不超過各自上限、不低於各自下限，超出上限的部分再按比例分給其他人。
+   */
+  const shareWeight = new Float64Array(E);
+  for (const i of ptIdx) shareWeight[i] = infos[i].offered * SHARE_WEIGHT[infos[i].pref];
   function fairTargets(): Map<number, number> {
     const targets = new Map<number, number>();
     if (!ptIdx.length) return targets;
@@ -538,9 +581,9 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     let hi = 0;
     for (const i of ptIdx) {
       total += H[i];
-      hi = Math.max(hi, infos[i].capacity);
+      hi = Math.max(hi, infos[i].capacity / shareWeight[i]);
     }
-    const clamp = (L: number, i: number) => Math.min(Math.max(L, fairMin[i]), infos[i].capacity);
+    const clamp = (L: number, i: number) => Math.min(Math.max(L * shareWeight[i], fairMin[i]), infos[i].capacity);
     let lo = 0;
     for (let it = 0; it < 30; it++) {
       const mid = (lo + hi) / 2;
@@ -744,6 +787,25 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     ];
   }
 
+  /** 同一天相鄰或重疊的兩個班，合併成一個人的班（避免同一個時段被切成兩個短班） */
+  function moveMerge(c1 = Math.floor(rng() * cells.length)): [number, number][] {
+    if (choice[c1] < 0) return [];
+    const a = cells[c1].cands[choice[c1]];
+    const others = cellsByDay[cells[c1].d].filter((c) => {
+      if (c === c1 || choice[c] < 0) return false;
+      const b = cells[c].cands[choice[c]];
+      return b.s <= a.e + 1e-9 && a.s <= b.e + 1e-9;
+    });
+    if (!others.length) return [];
+    const c2 = pick(others);
+    const b = cells[c2].cands[choice[c2]];
+    const k = cells[c1].index.get(key(Math.min(a.s, b.s), Math.max(a.e, b.e)));
+    return k === undefined ? [] : [
+      [c1, k],
+      [c2, -1],
+    ];
+  }
+
   /** 找一個人力不足的時段，挑一位當天休息的人補上 */
   function moveFix(): [number, number][] {
     const d = Math.floor(rng() * 7);
@@ -832,7 +894,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
   const T0 = 25;
   const T1 = 0.2;
   let iterations = 0;
-  if (cells.length) {
+  if (cells.length && !input.evaluateOnly) {
     for (;;) {
       const progress = Number.isFinite(maxIter) ? iterations / maxIter : (Date.now() - started) / timeLimit;
       if (progress >= 1 || Date.now() - started > timeLimit) break;
@@ -849,7 +911,9 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
                 ? moveTweak()
                 : r < 0.88
                   ? moveSwap()
-                  : moveDay();
+                  : r < 0.94
+                    ? moveDay()
+                    : moveMerge();
       attempt(changes);
       iterations++;
     }
@@ -875,6 +939,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
           }
         }
         for (const nk of tries) if (nk !== choice[c] && attempt([[c, nk]])) improved = true;
+        if (choice[c] >= 0 && attempt(moveMerge(c))) improved = true;
       }
       // 一起上班／一起休假：兩人同時調整
       for (const p of pairs) {
@@ -996,7 +1061,14 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
 
   function checkFixed(info: EmpInfo, i: number, d: number, sh: Shift) {
     const day = days[d];
-    const issue = (message: string) => issues.push({ level: 'error', date: day.date, employeeId: info.emp.id, message });
+    const issue = (message: string, level: AutoIssue['level'] = 'error') =>
+      issues.push({ level, date: day.date, employeeId: info.emp.id, message: message.replace('保留班', sh.proposed ? '這個班' : '保留班') });
+    if (sh.proposed) {
+      const span = sh.e - sh.s;
+      if (span < rules.minShiftHours - 1e-9 || span > rules.maxShiftHours + 1e-9) {
+        issue(`這個班 ${formatHours(span)} 小時，不在每班 ${rules.minShiftHours}–${rules.maxShiftHours} 小時內`, 'warn');
+      }
+    }
     const window = windowFor(info, day);
     if (info.emp.hireDate && day.date < info.emp.hireDate) issue('保留班早於到職日');
     else if (!window || sh.s < window.start || sh.e > window.end) issue('保留班不在可上班時間內');
@@ -1017,6 +1089,8 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     }
   }
 
+  const fair = fairTargets();
+  const round1 = (h: number) => Math.round(h * 10) / 10;
   const stats: AutoEmployeeStat[] = infos.map((info, i) => {
     for (let d = 0; d < 7; d++) {
       const sh = shiftAt(i, d);
@@ -1045,6 +1119,9 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
       closes: CL[i],
       weekendDays: WK[i],
       capacity: info.capacity,
+      offeredHours: round1(info.offered),
+      fairHours: fair.has(i) ? round1(fair.get(i)!) : null,
+      shiftPreference: info.pref,
     };
   });
 

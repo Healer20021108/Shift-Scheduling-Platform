@@ -394,3 +394,44 @@
     height: 24px;
   }
 }
+
+/* 職級：自行輸入時，輸入框旁邊可以切回選單 */
+.position-custom {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.position-custom input {
+  flex: 1;
+  min-width: 0;
+}
+.position-custom .link-btn {
+  flex: none;
+  white-space: nowrap;
+}
+.bulk-table td select.bf-position,
+.bulk-table td .position-custom.bf-position {
+  width: 150px;
+}
+.bulk-batch .bulk-apply .position-custom input:not([type='checkbox']) {
+  width: 130px;
+}
+
+/* 排班量（班多／一般／班少） */
+.bulk-table td select.bf-pref {
+  width: 84px;
+}
+.bc-pref {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.bc-pref.changed .segmented {
+  box-shadow: 0 0 0 2px #f0c000;
+  border-radius: 8px;
+}

@@ -1,9 +1,11 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import type { Employee, EmploymentType, StoreSettings } from '../../shared/types';
+import { SHIFT_PREFERENCE_LABEL, type Employee, type EmploymentType, type ShiftPreference, type StoreSettings } from '../../shared/types';
 import { api } from '../api';
 import { useApp } from '../context';
 import { useIsPhone, useLeaveGuard } from '../hooks';
 import { Icon } from '../components/ui';
+import { PositionSelect } from '../components/PositionSelect';
+import { PREFERENCE_ORDER, PreferenceSegmented } from '../components/shiftPreference';
 import './EmployeesBulkEdit.css';
 import {
   FIELD_LABEL,
@@ -164,11 +166,6 @@ export function EmployeesBulkEdit({ employees, onDone }: { employees: Employee[]
       ) : (
         <BulkTable states={states} picked={picked} onPick={togglePick} {...fieldProps} />
       )}
-      <datalist id="bulk-positions">
-        {settings.positions.map((p) => (
-          <option key={p} value={p} />
-        ))}
-      </datalist>
     </div>
   );
 }
@@ -198,17 +195,15 @@ function TextInput({
   placeholder,
   inputMode,
   type,
-  list,
   label,
 }: {
   row: BulkRow;
-  field: 'nameZh' | 'nameEn' | 'code' | 'position' | 'hireDate' | 'wage' | 'minH' | 'maxH' | 'maxD';
+  field: 'nameZh' | 'nameEn' | 'code' | 'hireDate' | 'wage' | 'minH' | 'maxH' | 'maxD';
   state: RowState;
   update: FieldProps['update'];
   placeholder?: string;
   inputMode?: 'numeric' | 'decimal';
   type?: 'date';
-  list?: string;
   label?: string;
 }) {
   const error = state.errors[field];
@@ -220,12 +215,42 @@ function TextInput({
       onChange={(e) => update(row.id, { [field]: e.target.value })}
       placeholder={placeholder}
       inputMode={inputMode}
-      list={list}
       maxLength={type ? undefined : 30}
       aria-label={label ?? `${displayName(row)} ${FIELD_LABEL[field]}`}
       aria-invalid={!!error}
       title={error}
     />
+  );
+}
+
+function PositionCell({ state, positions, update }: { state: RowState; positions: string[]; update: FieldProps['update'] }) {
+  const { row } = state;
+  return (
+    <PositionSelect
+      className={`bf-position${state.changed.includes('position') ? ' is-changed' : ''}`}
+      value={row.position}
+      positions={positions}
+      onChange={(position) => update(row.id, { position })}
+      ariaLabel={`${displayName(row)} 職級`}
+    />
+  );
+}
+
+function PreferenceSelect({ state, update }: { state: RowState; update: FieldProps['update'] }) {
+  const { row } = state;
+  return (
+    <select
+      className={`bf-pref${state.changed.includes('shiftPreference') ? ' is-changed' : ''}`}
+      value={row.shiftPreference}
+      onChange={(e) => update(row.id, { shiftPreference: e.target.value as ShiftPreference })}
+      aria-label={`${displayName(row)} 排班量`}
+    >
+      {PREFERENCE_ORDER.map((p) => (
+        <option key={p} value={p}>
+          {SHIFT_PREFERENCE_LABEL[p]}
+        </option>
+      ))}
+    </select>
   );
 }
 
@@ -272,7 +297,7 @@ function BulkTable({
               員工
             </th>
             <th colSpan={2 + skills.length}>排班能力</th>
-            <th colSpan={3}>每週工時與天數</th>
+            <th colSpan={4}>每週工時與排班量</th>
             <th colSpan={4}>其他資料</th>
           </tr>
           <tr>
@@ -293,6 +318,7 @@ function BulkTable({
             <th>最低工時</th>
             <th>最高工時</th>
             <th>最多天數</th>
+            <th title="一般：依給的班按比例公平分配；班多 2 倍、班少一半">排班量</th>
             <th>職級</th>
             <th>時薪</th>
             <th>員工編號</th>
@@ -342,7 +368,8 @@ function BulkTable({
                 {cell('minH', <TextInput row={row} field="minH" state={s} update={update} placeholder={ph.minH} inputMode="decimal" />)}
                 {cell('maxH', <TextInput row={row} field="maxH" state={s} update={update} placeholder={ph.maxH} inputMode="decimal" />)}
                 {cell('maxD', <TextInput row={row} field="maxD" state={s} update={update} placeholder={ph.maxD} inputMode="numeric" />)}
-                {cell('position', <TextInput row={row} field="position" state={s} update={update} list="bulk-positions" />)}
+                {cell('shiftPreference', <PreferenceSelect state={s} update={update} />)}
+                {cell('position', <PositionCell state={s} positions={settings.positions} update={update} />)}
                 {cell('wage', <TextInput row={row} field="wage" state={s} update={update} placeholder="選填" inputMode="decimal" />)}
                 {cell('code', <TextInput row={row} field="code" state={s} update={update} />)}
                 {cell('hireDate', <TextInput row={row} field="hireDate" state={s} update={update} type="date" />)}
@@ -407,6 +434,10 @@ function BulkCard({
         {label('maxH', <TextInput row={row} field="maxH" state={state} update={update} placeholder={ph.maxH} inputMode="decimal" />)}
         {label('maxD', <TextInput row={row} field="maxD" state={state} update={update} placeholder={ph.maxD} inputMode="numeric" />)}
       </div>
+      <div className={`bc-pref${state.changed.includes('shiftPreference') ? ' changed' : ''}`} role="group" aria-label={`${name} 排班量`}>
+        <span>排班量</span>
+        <PreferenceSegmented small value={row.shiftPreference} onChange={(shiftPreference) => update(row.id, { shiftPreference })} />
+      </div>
       <details className="advanced-settings" open={!!otherError || undefined}>
         <summary>
           姓名與其他資料
@@ -415,7 +446,7 @@ function BulkCard({
         <div className="bc-other">
           {label('nameZh', <TextInput row={row} field="nameZh" state={state} update={update} />)}
           {label('nameEn', <TextInput row={row} field="nameEn" state={state} update={update} />)}
-          {label('position', <TextInput row={row} field="position" state={state} update={update} list="bulk-positions" />)}
+          {label('position', <PositionCell state={state} positions={settings.positions} update={update} />)}
           {label('wage', <TextInput row={row} field="wage" state={state} update={update} placeholder="選填" inputMode="decimal" />)}
           {label('code', <TextInput row={row} field="code" state={state} update={update} />)}
           {label('hireDate', <TextInput row={row} field="hireDate" state={state} update={update} type="date" />)}
@@ -435,6 +466,7 @@ const BATCH_FIELDS: { value: BatchField; label: string }[] = [
   { value: 'minH', label: '每週最低工時' },
   { value: 'maxH', label: '每週最高工時' },
   { value: 'maxD', label: '每週最多天數' },
+  { value: 'shiftPreference', label: '班多／班少' },
   { value: 'position', label: '職級' },
   { value: 'wage', label: '時薪' },
 ];
@@ -455,11 +487,13 @@ function BatchApply({
   const [text, setText] = useState('');
   const [flag, setFlag] = useState('yes');
   const [type, setType] = useState<EmploymentType>('PT');
+  const [pref, setPref] = useState<ShiftPreference>('more');
   const [skill, setSkill] = useState(skills[0] ?? '');
   useEffect(() => {
     if (!skills.includes(skill)) setSkill(skills[0] ?? '');
   }, [skills, skill]);
-  useEffect(() => setText(''), [field]);
+  // 換成「職級」時預設選第一個職級，其他欄位清空
+  useEffect(() => setText(field === 'position' ? (positions[0] ?? '') : ''), [field, positions]);
 
   const numeric = field === 'minH' || field === 'maxH' || field === 'maxD' || field === 'wage';
   const textError =
@@ -473,6 +507,7 @@ function BatchApply({
   function apply() {
     if (disabled || textError || noSkill) return;
     if (field === 'employmentType') onApply({ field, value: type });
+    else if (field === 'shiftPreference') onApply({ field, value: pref });
     else if (field === 'canOpen' || field === 'canClose') onApply({ field, value: flag === 'yes' });
     else if (field === 'addSkill' || field === 'removeSkill') onApply({ field, value: skill });
     else onApply({ field, value: text.trim() });
@@ -502,6 +537,14 @@ function BatchApply({
           <option value="PT">兼職</option>
           <option value="FT">正職</option>
         </select>
+      ) : field === 'shiftPreference' ? (
+        <select value={pref} onChange={(e) => setPref(e.target.value as ShiftPreference)} aria-label="排班量">
+          {PREFERENCE_ORDER.map((p) => (
+            <option key={p} value={p}>
+              {SHIFT_PREFERENCE_LABEL[p]}
+            </option>
+          ))}
+        </select>
       ) : field === 'canOpen' || field === 'canClose' ? (
         <select value={flag} onChange={(e) => setFlag(e.target.value)} aria-label="可以或不可以">
           <option value="yes">可以</option>
@@ -515,13 +558,14 @@ function BatchApply({
             </option>
           ))}
         </select>
+      ) : field === 'position' ? (
+        <PositionSelect value={text} positions={positions} onChange={setText} ariaLabel="職級" allowEmpty />
       ) : (
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
           inputMode={numeric ? (field === 'maxD' ? 'numeric' : 'decimal') : undefined}
-          list={field === 'position' ? 'bulk-positions' : undefined}
-          placeholder={field === 'position' ? '職級' : field === 'wage' ? '留空 = 不填' : '留空 = 門市預設'}
+          placeholder={field === 'wage' ? '留空 = 不填' : '留空 = 門市預設'}
           aria-label="要套用的值"
           aria-invalid={!!textError}
           title={textError || undefined}
@@ -530,7 +574,6 @@ function BatchApply({
       <button className="btn small primary" type="submit" disabled={disabled || !!textError || noSkill}>
         套用到已選
       </button>
-      {positions.length === 0 && field === 'position' && <span className="hint">可在「設定」新增職級。</span>}
     </form>
   );
 }
