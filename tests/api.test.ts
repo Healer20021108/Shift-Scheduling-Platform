@@ -193,4 +193,35 @@ describe('API', () => {
     expect(stale.status).toBe(409);
     expect((await call('POST', '/stores/1/auto-schedule', { weekStart: '2027-01-05' }, token)).status).toBe(400);
   });
+  it('大量編輯：一次儲存多位員工，任何一位有錯就全部不改', async () => {
+    const shop = (await call('POST', '/stores', { name: '大量編輯分店' }, token)).data;
+    const other = (await call('POST', '/stores', { name: '別的分店' }, token)).data;
+    const url = `/stores/${shop.id}/employees`;
+    const a = (await call('POST', url, { nameZh: '甲', maxDaysPerWeek: 5 }, token)).data;
+    const b = (await call('POST', url, { nameEn: 'Bee', skills: ['值班'] }, token)).data;
+    const outsider = (await call('POST', `/stores/${other.id}/employees`, { nameZh: '外店' }, token)).data;
+
+    expect((await call('PUT', url, { employees: [{ id: a.id, nameZh: '甲' }] })).status).toBe(401);
+
+    const bad = await call('PUT', url, { employees: [
+      { ...a, maxDaysPerWeek: 4 },
+      { ...b, minWeeklyHours: 30, maxWeeklyHours: 20 },
+    ] }, token);
+    expect(bad.status).toBe(400);
+    expect(bad.data.error).toContain('Bee');
+    expect((await call('GET', url + '?all=1')).data.find((e: { id: number }) => e.id === a.id).maxDaysPerWeek).toBe(5);
+
+    expect((await call('PUT', url, { employees: [{ ...outsider }] }, token)).status).toBe(404);
+    expect((await call('PUT', url, { employees: [] }, token)).status).toBe(400);
+    expect((await call('PUT', url, { employees: [a, a] }, token)).status).toBe(400);
+
+    const ok = await call('PUT', url, { employees: [
+      { ...a, maxDaysPerWeek: 4, canClose: false },
+      { ...b, employmentType: 'FT', skills: ['值班', '清帳'], hourlyWage: 210 },
+    ] }, token);
+    expect(ok.status).toBe(200);
+    const byId = new Map(ok.data.map((e: { id: number }) => [e.id, e]));
+    expect(byId.get(a.id)).toMatchObject({ maxDaysPerWeek: 4, canClose: false, sortOrder: a.sortOrder });
+    expect(byId.get(b.id)).toMatchObject({ employmentType: 'FT', skills: ['值班', '清帳'], hourlyWage: 210 });
+  });
 });

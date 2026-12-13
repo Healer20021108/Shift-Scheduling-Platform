@@ -1,0 +1,396 @@
+/* ---------- 員工大量編輯 ---------- */
+.bulk-page {
+  max-width: 1440px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* 上方固定的儲存列 */
+.bulk-bar {
+  position: sticky;
+  top: calc(54px + env(safe-area-inset-top));
+  z-index: 19;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 8px 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+.bulk-bar h1 {
+  font-size: 18px;
+  white-space: nowrap;
+}
+.bulk-bar h1 small {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.bulk-bar .bulk-status {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+.bulk-status.pending {
+  color: #915000;
+}
+.bulk-status.error-text {
+  color: var(--red);
+}
+.bulk-error {
+  flex-basis: 100%;
+  font-size: 13px;
+}
+
+/* 批次套用 */
+.bulk-batch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 14px;
+}
+.bulk-batch.active {
+  border-color: #9fb6d6;
+  background: #f5f8fc;
+}
+.bulk-picked {
+  font-size: 14px;
+  color: var(--muted);
+}
+.bulk-batch.active .bulk-picked {
+  color: var(--navy);
+  font-weight: 700;
+}
+.bulk-apply {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.bulk-apply select {
+  width: auto;
+  min-width: 110px;
+}
+.bulk-batch .bulk-apply input:not([type='checkbox']) {
+  width: 150px;
+}
+.bulk-apply-sep {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+/* 電腦、平板：表格 */
+.bulk-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: max-content;
+  min-width: 100%;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.bulk-table th,
+.bulk-table td {
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  padding: 0;
+  background: var(--surface);
+  vertical-align: middle;
+}
+.bulk-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f1f4f8;
+  padding: 6px 8px;
+  font-size: 13px;
+  white-space: nowrap;
+  text-align: center;
+}
+.bulk-table thead tr.bulk-groups th {
+  height: 30px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--muted);
+  background: #e9edf3;
+}
+.bulk-table thead tr:last-child th {
+  top: 30px;
+}
+.bulk-table thead th small {
+  display: block;
+  font-weight: 400;
+}
+.bulk-table .sticky-col {
+  position: sticky;
+  z-index: 1;
+  min-width: 0;
+  max-width: none;
+  padding: 0 !important;
+  box-shadow: none;
+}
+.bulk-table thead .sticky-col {
+  z-index: 3;
+}
+.bulk-table .bulk-pick-col {
+  left: 0;
+  width: 44px;
+}
+.bulk-table .bulk-name-col {
+  left: 44px;
+  box-shadow: 1px 0 0 var(--border-strong);
+}
+.bulk-table thead tr.bulk-groups .sticky-col {
+  left: 0;
+}
+
+.bulk-table td input:not([type='checkbox']),
+.bulk-table td select {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  padding: 6px 8px;
+  font-size: 14px;
+}
+.bulk-table td select {
+  padding-right: 4px;
+}
+.bulk-table td input:not([type='checkbox']):focus,
+.bulk-table td select:focus {
+  background: #fff;
+  border-color: var(--navy-2);
+}
+.bulk-table td input:not([type='checkbox'])::placeholder {
+  color: #a3aebb;
+}
+.bulk-table td input.bf-nameZh,
+.bulk-table td input.bf-nameEn {
+  width: 120px;
+  font-weight: 600;
+}
+.bulk-table td input.bf-minH,
+.bulk-table td input.bf-maxH,
+.bulk-table td input.bf-maxD {
+  width: 84px;
+  text-align: center;
+}
+.bulk-table td input.bf-position {
+  width: 130px;
+}
+.bulk-table td input.bf-wage {
+  width: 84px;
+  text-align: right;
+}
+.bulk-table td input.bf-code {
+  width: 96px;
+}
+.bulk-table td input.bf-hireDate {
+  width: 150px;
+}
+.bulk-table td select {
+  width: 80px;
+}
+
+/* 勾選格：整格都可以點 */
+.bulk-check label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 52px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+/* 修改過、有錯誤、勾選中 */
+.bulk-table td.changed,
+.bulk-table td.changed input:not([type='checkbox']),
+.bulk-table td.changed select {
+  background: #fff6d6;
+}
+.bulk-table td.invalid input:not([type='checkbox']) {
+  border-color: var(--red);
+  background: #fdf0ef;
+}
+.bulk-table tr.picked > td {
+  background-color: #eef4fb;
+}
+.bulk-table tr.picked > td.changed {
+  background-color: #fbefc9;
+}
+.bulk-table tr.row-changed > .bulk-name-col {
+  box-shadow:
+    inset 3px 0 0 #e0a100,
+    1px 0 0 var(--border-strong);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bulk-table td:not(.bulk-check):hover input:not([type='checkbox']),
+  .bulk-table td:not(.bulk-check):hover select {
+    border-color: var(--border-strong);
+    background: #fff;
+  }
+  .bulk-table td.changed:hover input:not([type='checkbox']),
+  .bulk-table td.changed:hover select {
+    background: #fff6d6;
+  }
+  .bulk-check label:hover {
+    background: #eef4fb;
+  }
+}
+
+/* 手機：每人一張卡片 */
+.bulk-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bulk-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 4px;
+}
+.bulk-card.picked {
+  border-color: var(--navy-2);
+  box-shadow: inset 0 0 0 1px var(--navy-2);
+}
+.bulk-card.row-changed {
+  box-shadow: inset 3px 0 0 #e0a100;
+}
+.bulk-card.picked.row-changed {
+  box-shadow:
+    inset 3px 0 0 #e0a100,
+    inset 0 0 0 1px var(--navy-2);
+}
+.bc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bc-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bc-pick .muted {
+  font-size: 13px;
+}
+.bc-type select {
+  width: 96px;
+}
+.bc-hours {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.bc-hours .field > span,
+.bc-other .field > span {
+  font-size: 12px;
+}
+.bc-hours input {
+  text-align: center;
+}
+.bc-other {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-bottom: 10px;
+}
+.bulk-card .field.changed input,
+.bulk-card .field.changed select,
+.bulk-card select.is-changed,
+.bulk-card input.is-changed {
+  background: #fff6d6;
+}
+.bulk-card .field input[aria-invalid='true'] {
+  border-color: var(--red);
+}
+.bulk-card .chip-btn.is-changed {
+  box-shadow: 0 0 0 2px #f0c000;
+}
+.bulk-card .advanced-settings {
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 719px) {
+  .bulk-bar {
+    top: calc(54px + env(safe-area-inset-top));
+  }
+  .bulk-bar h1 {
+    font-size: 16px;
+  }
+  .bulk-bar .bulk-status {
+    order: 5;
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+  .bulk-batch .link-btn {
+    order: 2;
+    margin-left: auto;
+  }
+  .bulk-batch .bulk-apply {
+    order: 3;
+  }
+  .bulk-bar .btn.primary {
+    margin-left: auto;
+  }
+  /* 勾選後，批次套用固定在下方，往下勾選時不用捲回上面 */
+  .bulk-batch.active {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(62px + env(safe-area-inset-bottom));
+    z-index: 20;
+    box-shadow: 0 6px 24px rgba(16, 24, 40, 0.18);
+  }
+  .bulk-page:has(.bulk-batch.active) {
+    padding-bottom: 170px;
+  }
+  .bulk-apply {
+    width: 100%;
+  }
+  .bulk-apply select,
+  .bulk-batch .bulk-apply input:not([type='checkbox']) {
+    flex: 1 1 100px;
+    min-width: 0;
+    width: auto;
+  }
+  .bulk-apply .btn {
+    flex: 1 0 100%;
+  }
+}
+
+.bulk-table input[type='checkbox'],
+.bulk-card input[type='checkbox'],
+.bulk-batch input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+}
+@media (pointer: coarse) {
+  .bulk-table input[type='checkbox'],
+  .bulk-card input[type='checkbox'],
+  .bulk-batch input[type='checkbox'] {
+    width: 24px;
+    height: 24px;
+  }
+}

@@ -70,7 +70,9 @@ function markColumn(target: EventTarget | null) {
   const cell = target instanceof Element ? target.closest('td') : null;
   const table = cell?.closest('table.hover-grid') as HTMLTableElement | null;
   if (cell && table && cell.closest('tbody') && !cell.closest('tr.section-row')) {
-    const th = table.tHead?.rows[0]?.cells[(cell as HTMLTableCellElement).cellIndex];
+    // 有分組標題時，用最下面那一列（每欄一格）
+    const heads = table.tHead?.rows;
+    const th = heads?.[heads.length - 1]?.cells[(cell as HTMLTableCellElement).cellIndex];
     if (th && !th.classList.contains('corner')) head = th;
   }
   if (head === colHead) return;

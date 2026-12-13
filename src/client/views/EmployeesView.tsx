@@ -6,6 +6,7 @@ import { useApp } from '../context';
 import { navigate } from '../hooks';
 import { Empty, Icon, Modal } from '../components/ui';
 import { employeeInputs } from './employeeInputs';
+import { EmployeesBulkEdit } from './EmployeesBulkEdit';
 
 type Draft = Omit<Employee, 'id' | 'storeId' | 'sortOrder'> & { id?: number };
 
@@ -31,6 +32,7 @@ export function EmployeesView({ startAdding = false }: { startAdding?: boolean }
   const rules = store!.settings.auto;
   const [showInactive, setShowInactive] = useState(false);
   const [managing, setManaging] = useState(false);
+  const [bulk, setBulk] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const list = allEmployees.filter((e) => showInactive || e.active);
   const activeCount = allEmployees.filter((e) => e.active).length;
@@ -65,6 +67,10 @@ export function EmployeesView({ startAdding = false }: { startAdding?: boolean }
     await run(() => Promise.all([reloadEmployees(), reloadStores()]));
   }
 
+  if (bulk && canEdit) {
+    return <EmployeesBulkEdit employees={list} onDone={() => setBulk(false)} />;
+  }
+
   return (
     <div className="page narrow">
       <div className="toolbar">
@@ -75,6 +81,11 @@ export function EmployeesView({ startAdding = false }: { startAdding?: boolean }
               <input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} />
               顯示已停用
             </label>
+          )}
+          {canEdit && list.length > 1 && !managing && (
+            <button className="btn small" onClick={() => setBulk(true)} title="所有人的設定攤開在同一頁，改完一次儲存">
+              <Icon name="users" size={15} /> 大量編輯
+            </button>
           )}
           {canEdit && (list.length > 0 || managing) && (
             <button className="btn small" onClick={() => setManaging(!managing)} aria-expanded={managing}>

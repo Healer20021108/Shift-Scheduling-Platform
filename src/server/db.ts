@@ -349,6 +349,9 @@ export function createRepo(db: SqlDatabase) {
         .run(p);
       return repo.getEmployee(Number(res.lastInsertRowid)) as Employee;
     },
+    saveEmployees(list: (Omit<Employee, 'id'> & { id: number })[]): Employee[] {
+      return tx(() => list.map((e) => repo.saveEmployee(e)));
+    },
     nextSortOrder(storeId: number): number {
       const r = db.prepare('SELECT COALESCE(MAX(sort_order), 0) + 1 AS n FROM employees WHERE store_id = ?').get(storeId) as Row;
       return Number(r.n);

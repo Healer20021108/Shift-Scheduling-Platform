@@ -91,6 +91,9 @@ export const api = {
   createEmployee: (storeId: number, e: Partial<Employee>) => request<Employee>('POST', `/stores/${storeId}/employees`, e),
   updateEmployee: (e: Partial<Employee> & { id: number }) => request<Employee>('PUT', `/employees/${e.id}`, e),
   deleteEmployee: (id: number) => request<void>('DELETE', `/employees/${id}`),
+  /** 大量編輯：全部通過檢查才一起儲存，回傳門市所有員工 */
+  updateEmployees: (storeId: number, employees: (Partial<Employee> & { id: number })[]) =>
+    request<Employee[]>('PUT', `/stores/${storeId}/employees`, { employees }),
   reorderEmployees: (storeId: number, ids: number[]) => request<Employee[]>('PUT', `/stores/${storeId}/employees/order`, { ids }),
 
   schedule: (storeId: number, from: string, to: string) =>

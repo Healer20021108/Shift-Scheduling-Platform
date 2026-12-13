@@ -283,6 +283,32 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): R
     res.json(repo.listEmployees(s.id, true));
   });
 
+  // 大量編輯：全部檢查通過才一起寫入，任何一位有錯就都不改
+  r.put('/stores/:storeId/employees', (req, res) => {
+    const s = store(req);
+    const list: unknown = req.body?.employees;
+    if (!Array.isArray(list) || list.length === 0) throw new HttpError(400, '沒有要儲存的員工');
+    if (list.length > 500) throw new HttpError(400, '一次最多儲存 500 位員工');
+    const seen = new Set<number>();
+    const parsed = list.map((raw: unknown) => {
+      const body = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+      const id = intParam(body.id, '員工');
+      const existing = repo.getEmployee(id);
+      if (!existing || existing.storeId !== s.id) throw new HttpError(404, '找不到員工，請重新整理後再試');
+      if (seen.has(id)) throw new HttpError(400, '同一位員工重複出現');
+      seen.add(id);
+      try {
+        return { ...parseEmployee(body, s.id, existing), id };
+      } catch (err) {
+        const name = existing.nameZh || existing.nameEn;
+        if (err instanceof HttpError) throw new HttpError(err.status, `${name}：${err.message}`);
+        throw err;
+      }
+    });
+    repo.saveEmployees(parsed);
+    res.json(repo.listEmployees(s.id, true));
+  });
+
   r.put('/employees/:id', (req, res) => {
     const existing = repo.getEmployee(intParam(req.params.id, '員工'));
     if (!existing) throw new HttpError(404, '找不到員工');
