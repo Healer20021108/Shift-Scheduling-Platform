@@ -29,11 +29,11 @@ import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
 import type { DayNote, Employee, Entry, ScheduleData, SpecialDay, StoreSettings, WeekMeta } from '../../shared/types';
 import { api } from '../api';
 import { useApp } from '../context';
-import { navigate, useIsPhone } from '../hooks';
+import { navigate, useIsPhone, usePeriodKeys, useSwipe } from '../hooks';
 import { downloadCsv } from '../export';
 import { EntryEditor, type EditTarget } from '../components/EntryEditor';
 import { DayNoteEditor, MetricsPanel } from '../components/WeekPanels';
-import { EntryChips, OFF_LABEL, ShiftCell, TimeBar, WarningDot, shiftText } from '../components/shift';
+import { EntryChips, OFF_LABEL, ShiftCell, TimeBar, WarningDot, entryTip, shiftText } from '../components/shift';
 import { Empty, Icon, Modal, Segmented } from '../components/ui';
 import { SpecialBadge, specialNeedText } from '../components/specialDays';
 
@@ -151,25 +151,27 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
     downloadCsv(`${store!.name}_週班表_${weekStart}.csv`, [header, ...rows]);
   };
 
-  const weekLabel = `${weekStart.replaceAll('-', '/')} – ${shortDate(dates[6])}`;
   const isThisWeek = startOfWeek(todayLocal()) === weekStart;
+  const goWeek = (offset: number) => navigate(`#/week/${addDays(weekStart, offset * 7)}`);
+  usePeriodKeys({ prev: () => goWeek(-1), next: () => goWeek(1), today: () => navigate('#/week') });
 
   return (
     <div className="page">
       <div className="toolbar">
         <div className="nav-group">
-          <button className="icon-btn" onClick={() => navigate(`#/week/${addDays(weekStart, -7)}`)} aria-label="上一週">
+          <button className="icon-btn" onClick={() => goWeek(-1)} aria-label="上一週" title="上一週（←）">
             <Icon name="left" />
           </button>
           <h1 className="period">
-            {weekLabel}
+            <span className="period-year">{weekStart.slice(0, 5).replace('-', '/')}</span>
+            {weekStart.slice(5).replace('-', '/')} – {shortDate(dates[6])}
             <span className="print-only"> · {store!.name} 週班表</span>
           </h1>
-          <button className="icon-btn" onClick={() => navigate(`#/week/${addDays(weekStart, 7)}`)} aria-label="下一週">
+          <button className="icon-btn" onClick={() => goWeek(1)} aria-label="下一週" title="下一週（→）">
             <Icon name="right" />
           </button>
           {!isThisWeek && (
-            <button className="btn small" onClick={() => navigate('#/week')}>
+            <button className="btn small" onClick={() => navigate('#/week')} title="回到本週（T）">
               本週
             </button>
           )}
@@ -245,9 +247,10 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
           setMode={setPhoneMode}
           openCell={openCell}
           openNote={setNoteDate}
+          goWeek={goWeek}
         />
       ) : (
-        <WeekTable view={view} dates={dates} settings={settings} fmt={fmt} canEdit={canEdit} openCell={openCell} openNote={setNoteDate} />
+        <WeekTable view={view} dates={dates} settings={settings} fmt={fmt} canEdit={canEdit} openCell={openCell} openNote={setNoteDate} goWeek={goWeek} />
       )}
 
       {view && view.warnings.length > 0 && <WarningSummary warnings={view.warnings} employees={view.rows} />}
@@ -339,6 +342,7 @@ interface SubProps {
   canEdit: boolean;
   openCell: (date: string, emp: Employee | null, entry: Entry | undefined) => void;
   openNote: (date: string) => void;
+  goWeek: (offset: number) => void;
 }
 
 function CoverageMini({ slots, fmt, gaps }: { slots: CoverageSlot[]; fmt: TimeFormat; gaps: CoverageGap[] }) {
@@ -356,8 +360,11 @@ function CoverageMini({ slots, fmt, gaps }: { slots: CoverageSlot[]; fmt: TimeFo
   );
 }
 
-function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote }: SubProps) {
+function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote, goWeek }: SubProps) {
   const today = todayLocal();
+  // 平板上整週放得下時，左右滑動換週；表格需要左右捲動時則照常捲動
+  const wrapRef = useRef<HTMLDivElement>(null);
+  useSwipe(wrapRef, { prev: () => goWeek(-1), next: () => goWeek(1) });
   const noteRow = (label: string, get: (n: DayNote | undefined) => string) => (
     <tr className="note-row">
       <th className="sticky-col">{label}</th>
@@ -373,8 +380,8 @@ function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote }: 
   );
 
   return (
-    <div className="table-wrap">
-      <table className="week-table">
+    <div className="table-wrap freeze" ref={wrapRef}>
+      <table className="week-table hover-grid">
         <thead>
           <tr>
             <th className="sticky-col corner">員工</th>
@@ -406,6 +413,7 @@ function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote }: 
                 </th>
                 {dates.map((d) => {
                   const entry = view.byEmp.get(`${emp.id}|${d}`);
+                  const warns = view.warnMap.get(`${emp.id}|${d}`) ?? [];
                   return (
                     <td key={d} className={entry ? `has-${entry.type}` : ''}>
                       <button
@@ -413,8 +421,9 @@ function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote }: 
                         disabled={!canEdit}
                         onClick={() => openCell(d, emp, entry)}
                         aria-label={`${shortName(emp)} ${shortDate(d)} ${entry ? shiftText(entry, fmt) : '未排班'}`}
+                        title={entryTip(shortName(emp), d, entry, settings, fmt, warns) || undefined}
                       >
-                        <ShiftCell entry={entry} settings={settings} fmt={fmt} warnings={view.warnMap.get(`${emp.id}|${d}`) ?? []} />
+                        <ShiftCell entry={entry} settings={settings} fmt={fmt} warnings={warns} />
                       </button>
                     </td>
                   );
@@ -452,7 +461,12 @@ function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote }: 
                   total += entry ? entryHours(entry, settings) : 0;
                   return (
                     <td key={d}>
-                      <button className="cell-btn" disabled={!canEdit} onClick={() => openCell(d, null, entry ?? guestStub(g, d))}>
+                      <button
+                        className="cell-btn"
+                        disabled={!canEdit}
+                        onClick={() => openCell(d, null, entry ?? guestStub(g, d))}
+                        title={entryTip(g, d, entry, settings, fmt) || undefined}
+                      >
                         <ShiftCell entry={entry} settings={settings} fmt={fmt} warnings={[]} />
                       </button>
                     </td>
@@ -542,6 +556,7 @@ function PhoneWeek({
   setSelectedDay,
   mode,
   setMode,
+  goWeek,
 }: SubProps & {
   selectedDay: string;
   setSelectedDay: (d: string) => void;
@@ -567,8 +582,20 @@ function PhoneWeek({
   const scheduled = new Set(dayEntries.map((e) => e.employeeId));
   const unscheduled = view.rows.filter((e) => e.active && !scheduled.has(e.id));
 
+  // 左右滑動：「依日期」換一天（週頭週尾接到上／下一週），「依人員」換一週
+  const rootRef = useRef<HTMLDivElement>(null);
+  const goDay = (offset: number) => {
+    const target = addDays(day, offset);
+    if (dates.includes(target)) setSelectedDay(target);
+    else navigate(`#/week/${target}`);
+  };
+  useSwipe(
+    rootRef,
+    mode === 'day' ? { prev: () => goDay(-1), next: () => goDay(1) } : { prev: () => goWeek(-1), next: () => goWeek(1) },
+  );
+
   return (
-    <div className="phone-week">
+    <div className="phone-week" ref={rootRef}>
       <Segmented
         value={mode}
         onChange={setMode}

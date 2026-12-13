@@ -138,10 +138,6 @@ h3 {
   font-weight: 600;
   font-size: 14px;
 }
-.topnav a:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-}
 .topnav a.active {
   background: rgba(255, 255, 255, 0.18);
   color: #fff;
@@ -236,9 +232,6 @@ main {
   white-space: nowrap;
   min-height: 38px;
 }
-.btn:hover:not(:disabled) {
-  background: #f0f3f7;
-}
 .btn:disabled {
   opacity: 0.5;
   cursor: default;
@@ -258,9 +251,6 @@ main {
   border-color: var(--navy);
   color: #fff;
 }
-.btn.primary:hover:not(:disabled) {
-  background: var(--navy-2);
-}
 .btn.danger {
   background: var(--red);
   border-color: var(--red);
@@ -275,9 +265,6 @@ main {
   border-color: rgba(255, 255, 255, 0.35);
   color: #fff;
 }
-.btn.ghost-light:hover {
-  background: rgba(255, 255, 255, 0.12) !important;
-}
 .icon-btn {
   display: inline-grid;
   place-items: center;
@@ -287,9 +274,6 @@ main {
   border: 1px solid transparent;
   background: transparent;
   cursor: pointer;
-}
-.icon-btn:hover:not(:disabled) {
-  background: rgba(0, 0, 0, 0.06);
 }
 .icon-btn:disabled {
   opacity: 0.3;
@@ -449,7 +433,6 @@ main {
   transform: rotate(225deg);
   top: calc(50% - 1px);
 }
-.advanced-settings > summary:hover { color: var(--navy-2); }
 .advanced-settings > summary:focus-visible {
   outline: 2px solid var(--navy-2);
   outline-offset: 2px;
@@ -901,14 +884,6 @@ tr.inactive .emp-cell {
   cursor: default;
   color: inherit;
 }
-.cell-btn:not(:disabled):hover {
-  background: #f3f7fc;
-}
-.cell-btn:not(:disabled):hover .cell-empty::after {
-  content: '＋';
-  color: #9fb0c5;
-  font-size: 18px;
-}
 .cell-btn:focus-visible {
   outline: 2px solid var(--navy-2);
   outline-offset: -2px;
@@ -1300,9 +1275,6 @@ tfoot tr.strong td {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-}
-.cal-day:hover {
-  border-color: #9fb6d6;
 }
 .cal-day.blank {
   background: transparent;
@@ -2649,9 +2621,6 @@ th .special-badge {
 }
 .av-calendar .cal-head.weekend {
   color: var(--red);
-}
-.av-calendar .cal-head:not(:disabled):hover {
-  background: #e6eaf0;
 }
 .av-calendar .cal-head:disabled {
   cursor: default;

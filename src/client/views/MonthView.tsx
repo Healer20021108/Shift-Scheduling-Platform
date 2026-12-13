@@ -14,7 +14,7 @@ import { formatHours, formatTime } from '../../shared/time';
 import type { Employee, Entry, MonthMeta, ScheduleData, SpecialDay } from '../../shared/types';
 import { api } from '../api';
 import { useApp } from '../context';
-import { navigate, useIsPhone } from '../hooks';
+import { navigate, useIsPhone, usePeriodKeys, useSwipe } from '../hooks';
 import { downloadCsv } from '../export';
 import { EntryEditor, type EditTarget } from '../components/EntryEditor';
 import { OFF_LABEL } from '../components/shift';
@@ -73,6 +73,11 @@ export function MonthView({ month }: { month: string | null }) {
   const ftHours = meta?.ftHours ?? settings.ftMonthlyHours;
   const ftOffDays = meta?.ftOffDays ?? settings.ftMonthlyOffDays;
   const [y, mo] = m.split('-').map(Number);
+  const goMonth = (offset: number) => navigate(`#/month/${addMonths(m, offset)}`);
+  usePeriodKeys({ prev: () => goMonth(-1), next: () => goMonth(1), today: () => navigate('#/month') });
+  // 觸控：在月曆或放得下的表格上左右滑動換月
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useSwipe(bodyRef, { prev: () => goMonth(-1), next: () => goMonth(1) }, view ? mode : false);
 
   const exportCsv = () => {
     if (!view) return;
@@ -100,17 +105,17 @@ export function MonthView({ month }: { month: string | null }) {
     <div className="page">
       <div className="toolbar">
         <div className="nav-group">
-          <button className="icon-btn" onClick={() => navigate(`#/month/${addMonths(m, -1)}`)} aria-label="上個月">
+          <button className="icon-btn" onClick={() => goMonth(-1)} aria-label="上個月" title="上個月（←）">
             <Icon name="left" />
           </button>
           <h1 className="period">
             {y} 年 {mo} 月<span className="print-only"> · {store!.name} 月班表</span>
           </h1>
-          <button className="icon-btn" onClick={() => navigate(`#/month/${addMonths(m, 1)}`)} aria-label="下個月">
+          <button className="icon-btn" onClick={() => goMonth(1)} aria-label="下個月" title="下個月（→）">
             <Icon name="right" />
           </button>
           {m !== monthOf(todayLocal()) && (
-            <button className="btn small" onClick={() => navigate('#/month')}>
+            <button className="btn small" onClick={() => navigate('#/month')} title="回到本月（T）">
               本月
             </button>
           )}
@@ -145,8 +150,8 @@ export function MonthView({ month }: { month: string | null }) {
           還沒有員工。<a href="#/employees">先到「員工」新增人員</a>。
         </Empty>
       ) : mode === 'table' ? (
-        <div className="table-wrap">
-          <table className="month-table">
+        <div className="table-wrap freeze" ref={bodyRef}>
+          <table className="month-table hover-grid">
             <thead>
               <tr>
                 <th className="sticky-col corner">員工</th>
@@ -236,7 +241,9 @@ export function MonthView({ month }: { month: string | null }) {
           </table>
         </div>
       ) : (
-        <Calendar dates={dates} entries={view.monthEntries} employees={view.rows} specialOf={view.specialOf} compact={isPhone} />
+        <div ref={bodyRef}>
+          <Calendar dates={dates} entries={view.monthEntries} employees={view.rows} specialOf={view.specialOf} compact={isPhone} />
+        </div>
       )}
 
       {edit && data && (

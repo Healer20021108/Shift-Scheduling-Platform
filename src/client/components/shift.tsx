@@ -1,6 +1,7 @@
-import { entryHours, isWorking, type ScheduleWarning } from '../../shared/calc';
+import { autoBreak, entryHours, isWorking, shiftSpan, type ScheduleWarning } from '../../shared/calc';
+import { WEEKDAY_ZH, shortDate, weekdayIndex } from '../../shared/dates';
 import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
-import type { Entry, StoreSettings } from '../../shared/types';
+import { ENTRY_TYPE_LABEL, type Entry, type StoreSettings } from '../../shared/types';
 
 export const OFF_LABEL: Record<string, { short: string; cls: string }> = {
   off_request: { short: '畫休', cls: 'off-request' },
@@ -73,19 +74,22 @@ export function ShiftCell({
   if (!isWorking(entry)) {
     const off = OFF_LABEL[entry.type];
     return (
-      <div className={`cell-off ${off?.cls ?? ''}`} title={entry.note || undefined}>
+      <div className={`cell-off ${off?.cls ?? ''}`}>
         {off?.short}
         {entry.note && <small>{entry.note}</small>}
       </div>
     );
   }
   return (
-    <div className={`cell-shift${entry.location ? ' is-support' : ''}${entry.training ? ' is-training' : ''}`} title={entry.note || undefined}>
+    <div className={`cell-shift${entry.location ? ' is-support' : ''}${entry.training ? ' is-training' : ''}`}>
       <WarningDot warnings={warnings} />
       <div className="cell-time">
         {formatTime(entry.start, fmt)}
-        <span className="dash">–</span>
-        {formatTime(entry.end, fmt)}
+        <wbr />
+        <span className="cell-end">
+          <span className="dash">–</span>
+          {formatTime(entry.end, fmt)}
+        </span>
       </div>
       {!compact && <TimeBar start={entry.start as number} end={entry.end as number} />}
       <div className="cell-meta">
@@ -94,4 +98,20 @@ export function ShiftCell({
       </div>
     </div>
   );
+}
+
+/** 滑鼠停在班表格子上時的說明：時間、工時、休息、標記、備註與提醒 */
+export function entryTip(name: string, date: string, entry: Entry | undefined, settings: StoreSettings, fmt: TimeFormat, warnings: ScheduleWarning[] = []): string {
+  if (!entry) return '';
+  const lines = [`${name} · ${shortDate(date)}（${WEEKDAY_ZH[weekdayIndex(date)]}）`];
+  if (isWorking(entry)) {
+    const span = shiftSpan(entry);
+    const rest = entry.breakHours ?? autoBreak(span, settings);
+    lines.push(`${shiftText(entry, fmt)}　工時 ${formatHours(entryHours(entry, settings))}h${rest > 0 ? `（休息 ${formatHours(rest)}h）` : ''}`);
+    const extra = [entry.tag, entry.location && `支援 ${entry.location}`, entry.training && '教育訓練'].filter(Boolean).join('、');
+    if (extra) lines.push(extra);
+  } else lines.push(ENTRY_TYPE_LABEL[entry.type]);
+  if (entry.note) lines.push(`備註：${entry.note}`);
+  for (const w of warnings) lines.push(`${w.level === 'error' ? '需處理' : '提醒'}：${w.message}`);
+  return lines.join('\n');
 }

@@ -1,0 +1,523 @@
+/* ============================================================
+   依裝置與操作方式調整
+   - 滑鼠（hover: hover）：滑過時的提示、表格十字定位、提示框
+   - 觸控（pointer: coarse）：較大的點擊範圍、按壓回饋、不放大的輸入框
+   ============================================================ */
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+button,
+a,
+summary,
+select,
+label,
+input[type='checkbox'],
+input[type='radio'] {
+  /* 取消雙擊放大，點擊立即反應 */
+  touch-action: manipulation;
+}
+:where(button, a, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--navy-2);
+  outline-offset: 2px;
+}
+.topbar :where(a, button, select):focus-visible {
+  outline-color: #fff;
+}
+
+/* 格子、日期、導覽列：長按不會選到文字或跳出選單 */
+.cell-btn,
+.pc-day,
+.day-strip button,
+.cal-day,
+.cal-head,
+.shift-item,
+.bottomnav a,
+.chip-btn,
+.day-toggle,
+.segmented button,
+.name-btn,
+.btn,
+.icon-btn {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.modal-body {
+  overscroll-behavior: contain;
+}
+
+/* ---------- 自訂提示框（滑鼠停留或鍵盤移入時） ---------- */
+.tip {
+  position: fixed;
+  z-index: 80;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #1d2733;
+  color: #fff;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-line;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, 0.22);
+  pointer-events: none;
+  animation: tip-in 0.1s ease-out;
+}
+@keyframes tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+
+/* ---------- 底部面板的拖曳把手（手機） ---------- */
+.sheet-handle {
+  display: none;
+}
+@media (max-width: 719px) {
+  .sheet-handle {
+    display: block;
+    width: 40px;
+    height: 5px;
+    margin: 8px auto 0;
+    border-radius: 3px;
+    background: #cfd6df;
+    flex: none;
+  }
+  .modal-head {
+    padding-top: 6px;
+    touch-action: none;
+  }
+  .modal,
+  .modal-wide {
+    max-height: 92dvh;
+  }
+}
+
+/* ============================================================
+   滑鼠：可以 hover 的裝置
+   ============================================================ */
+@media (hover: hover) and (pointer: fine) {
+  .btn,
+  .icon-btn,
+  .cell-btn,
+  .chip-btn,
+  .cal-day,
+  .pc-day,
+  .shift-item,
+  .day-strip button,
+  .day-toggle,
+  .mode-option,
+  .topnav a,
+  .segmented button {
+    transition:
+      background-color 0.12s,
+      border-color 0.12s,
+      color 0.12s,
+      box-shadow 0.12s;
+  }
+  .topnav a:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+  }
+  .topnav a.active:hover {
+    background: rgba(255, 255, 255, 0.22);
+  }
+  .btn:hover:not(:disabled) {
+    background: #f0f3f7;
+    border-color: #a9b6c6;
+  }
+  .btn.active:hover:not(:disabled) {
+    background: #dde7f4;
+  }
+  .btn.primary:hover:not(:disabled) {
+    background: var(--navy-2);
+    border-color: var(--navy-2);
+  }
+  .btn.danger:hover:not(:disabled) {
+    background: #b72c25;
+    border-color: #b72c25;
+  }
+  .btn.danger-ghost:hover:not(:disabled) {
+    background: #fdf0ef;
+    border-color: var(--red);
+  }
+  .btn.ghost-light:hover {
+    background: rgba(255, 255, 255, 0.12) !important;
+  }
+  .icon-btn:hover:not(:disabled) {
+    background: rgba(0, 0, 0, 0.06);
+  }
+  .link-btn:hover {
+    text-decoration: underline;
+  }
+  .name-btn:hover:not(:disabled) {
+    background: #eef3f9;
+    border-radius: 6px;
+  }
+  .advanced-settings > summary:hover {
+    color: var(--navy-2);
+  }
+  .warn-toggle:hover {
+    background: #fafbfc;
+  }
+  .chip-btn:hover:not(.active):not([aria-pressed='true']) {
+    border-color: #8ea6c6;
+    background: #f5f8fc;
+  }
+  .segmented button:hover:not(.active) {
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.5);
+  }
+  .day-toggle:hover:not(.active) {
+    border-color: var(--navy-2);
+    color: var(--navy);
+  }
+  .mode-option:hover {
+    border-color: var(--navy-2);
+  }
+  .store-select:hover {
+    background: rgba(255, 255, 255, 0.18);
+  }
+
+  /* 週班表、月班表：滑過格子出現「＋」，並標出所在的列和欄 */
+  .cell-btn:not(:disabled):hover {
+    background: #eef4fb;
+  }
+  .cell-btn:not(:disabled):hover .cell-empty::after {
+    content: '＋';
+    color: #8ea6c6;
+    font-size: 18px;
+  }
+  .cell-btn:not(:disabled):hover .cell-shift {
+    box-shadow: inset 0 0 0 1px #9fb6d6;
+  }
+  .hover-grid tbody tr:not(.section-row):hover > th.sticky-col {
+    background: #eef4fb;
+    box-shadow:
+      inset 3px 0 0 var(--navy-2),
+      1px 0 0 var(--border);
+  }
+  .hover-grid thead th.col-hover {
+    background: #dfe9f6;
+    color: var(--navy);
+  }
+
+  .cal-day:hover {
+    border-color: #9fb6d6;
+    box-shadow: 0 2px 8px rgba(16, 24, 40, 0.08);
+  }
+  .cal-day.blank:hover {
+    box-shadow: none;
+  }
+  .av-calendar .cal-head:not(:disabled):hover {
+    background: #e6eaf0;
+  }
+  .day-strip button:hover:not(.active) {
+    border-color: #9fb6d6;
+  }
+  .shift-item:not(:disabled):hover,
+  .pc-day:not(:disabled):hover {
+    border-color: #9fb6d6;
+  }
+  .emp-row {
+    transition: box-shadow 0.12s, border-color 0.12s;
+  }
+  .emp-row:hover {
+    border-color: #c5d3e4;
+    box-shadow: 0 2px 10px rgba(16, 24, 40, 0.08);
+  }
+  .demand-day:hover {
+    background: #f4f7fb;
+    border-radius: 6px;
+  }
+  /* 可點的 summary 顯示手指游標 */
+  summary,
+  .cal-head:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* ============================================================
+   觸控：手指操作的裝置
+   ============================================================ */
+@media (pointer: coarse) {
+  /* iOS 在輸入框字小於 16px 時會自動放大畫面，統一用 16px */
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+  input:not([type='checkbox']):not([type='radio']):not(.chip-input),
+  select,
+  textarea {
+    min-height: 44px;
+  }
+  input[type='checkbox'],
+  input[type='radio'] {
+    width: 22px;
+    height: 22px;
+  }
+
+  /* 點擊範圍至少 40～44px */
+  .btn {
+    min-height: 44px;
+  }
+  .btn.small {
+    min-height: 40px;
+    padding-inline: 12px;
+  }
+  .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .modal-head .icon-btn {
+    margin-right: -6px;
+  }
+  .link-btn {
+    min-height: 40px;
+    padding: 8px 10px;
+  }
+  .day-card .link-btn {
+    padding-left: 0;
+  }
+  .chip-btn {
+    min-height: 40px;
+    padding: 8px 14px;
+    font-size: 14px;
+  }
+  .chip-input {
+    min-height: 40px !important;
+  }
+  .segmented button {
+    min-height: 40px;
+  }
+  .segmented.small button {
+    min-height: 36px;
+    padding-inline: 12px;
+  }
+  .day-toggle {
+    width: 38px;
+    height: 38px;
+  }
+  .day-toggles {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .name-btn {
+    min-height: 40px;
+    padding: 8px 10px;
+  }
+  .advanced-settings > summary {
+    min-height: 52px;
+  }
+  .warn-toggle {
+    min-height: 48px;
+  }
+  .check-inline {
+    min-height: 40px;
+  }
+
+  /* 按壓回饋：沒有 hover，就讓手指按下時有明顯變化 */
+  .btn:active:not(:disabled),
+  .chip-btn:active,
+  .day-toggle:active,
+  .segmented button:active {
+    transform: scale(0.97);
+  }
+  .btn,
+  .chip-btn,
+  .day-toggle,
+  .segmented button {
+    transition: transform 0.08s ease-out;
+  }
+  .btn:active:not(:disabled) {
+    background: #e6ecf3;
+  }
+  .btn.primary:active:not(:disabled) {
+    background: var(--navy-2);
+  }
+  .btn.danger:active:not(:disabled) {
+    background: #b72c25;
+  }
+  .btn.ghost-light:active {
+    background: rgba(255, 255, 255, 0.16) !important;
+  }
+  .icon-btn:active:not(:disabled) {
+    background: rgba(0, 0, 0, 0.08);
+  }
+  .cell-btn:active:not(:disabled),
+  .pc-day:active:not(:disabled),
+  .shift-item:active:not(:disabled),
+  .cal-day:not(.blank):active:not(:disabled),
+  .day-strip button:not(.active):active,
+  .name-btn:active:not(:disabled) {
+    background: #e3ecf7;
+  }
+  .shift-item:active:not(:disabled) {
+    transform: scale(0.99);
+  }
+  .bottomnav a:active {
+    color: var(--navy);
+    background: #eef2f7;
+  }
+  .topnav a:active {
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  /* 沒有 hover 可以提示：空白格淡淡顯示「＋」，一看就知道能點 */
+  .cell-btn:not(:disabled) .cell-empty::after {
+    content: '＋';
+    color: #d3dbe5;
+    font-size: 16px;
+  }
+}
+
+/* ============================================================
+   版面：週班表、月班表在電腦與平板上固定標題列與員工欄
+   ============================================================ */
+@media (min-width: 720px) {
+  .table-wrap.freeze {
+    max-height: max(340px, calc(100dvh - 140px));
+    overscroll-behavior-x: contain;
+  }
+}
+@media print {
+  .table-wrap.freeze {
+    max-height: none;
+  }
+  .tip,
+  .sheet-handle {
+    display: none !important;
+  }
+}
+
+/* 時間放不下一行時，在「–」前換行，不撐寬欄位 */
+.cell-time {
+  white-space: normal;
+}
+.cell-time .cell-end {
+  white-space: nowrap;
+}
+
+/* 平板：一週七天平均分配寬度，不必左右捲動 */
+@media (min-width: 720px) and (max-width: 1100px) {
+  .week-table {
+    table-layout: fixed;
+  }
+  .week-table td {
+    min-width: 0;
+  }
+  .week-table thead th.corner {
+    width: 108px;
+  }
+  .week-table thead th.total-col {
+    width: 56px !important;
+  }
+  .week-table .sticky-col {
+    min-width: 0;
+    max-width: none;
+    overflow: hidden;
+  }
+}
+@media (min-width: 720px) and (max-width: 900px) {
+  .week-table thead th.corner {
+    width: 96px;
+  }
+  .week-table thead th.total-col {
+    width: 48px !important;
+  }
+  .week-table .total-col {
+    min-width: 0 !important;
+  }
+  .week-table .cell-shift {
+    padding: 5px 3px 5px 4px;
+  }
+  .week-table .cell-time {
+    font-size: 13px;
+    letter-spacing: -0.2px;
+  }
+  .week-table .chip {
+    padding: 0 4px;
+  }
+}
+
+/* 工具列按鈕：平板也顯示文字，只有手機改成只有圖示 */
+@media (max-width: 1100px) {
+  .toolbar .btn .hide-sm {
+    display: inline;
+  }
+}
+@media (max-width: 719px) {
+  .toolbar .btn .hide-sm {
+    display: none;
+  }
+  .toolbar .btn.small:has(> svg:only-of-type) {
+    padding-inline: 10px;
+  }
+  .period .period-year {
+    display: none;
+  }
+}
+
+/* 手機底部導覽：目前頁面上方加一條指示線 */
+@media (max-width: 719px) {
+  .bottomnav a {
+    position: relative;
+    min-height: 54px;
+    justify-content: center;
+  }
+  .bottomnav a.active::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 30%;
+    right: 30%;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+    background: var(--navy);
+  }
+}
+
+/* iPhone 橫向時避開瀏海 */
+.topbar {
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+}
+@media (max-width: 719px) {
+  .topbar {
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* 只對滑鼠或只對觸控顯示的操作說明 */
+.hover-only,
+.touch-only {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .hover-only {
+    display: inline;
+  }
+}
+@media (pointer: coarse) {
+  .touch-only {
+    display: inline;
+  }
+}
+
+/* 月初前的空白格不撐高第一列 */
+.calendar .cal-day.blank {
+  min-height: 0;
+}
