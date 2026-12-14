@@ -112,6 +112,9 @@ export function DayEditor({
     if (busy) return;
     onAction(next ? { type: 'time', employeeId, date, ...next } : { type: 'remove', employeeId, date });
   }
+  function retime(time: { start: number; end: number }) {
+    setPicking((p) => p && { ...p, ...time });
+  }
   function choose(o: DayOption, time: { start: number; end: number }) {
     if (!picking || busy) return;
     if (picking.mode === 'replace') onAction({ type: 'replace', from: picking.employeeId, employeeId: o.employee.id, date, ...time });
@@ -211,7 +214,7 @@ export function DayEditor({
             <ul className="de-legend" aria-label="時間軸說明">
               <li>
                 <i className="lg-span" />
-                上班時間
+                上班時間{working.some((o) => o.shift?.proposed) && '（可拖動調整）'}
               </li>
               <li>
                 <i className="lg-day" />
@@ -264,7 +267,7 @@ export function DayEditor({
                     </small>
                   </div>
                 )}
-                <SpanBar axis={axis} shift={sh} />
+                <SpanBar axis={axis} shift={sh} fmt={fmt} onChange={sh.proposed && !busy ? (t) => setShift(o.employee.id, t) : undefined} />
                 {sh.proposed && (
                   <div className="de-actions">
                     <button
@@ -289,7 +292,7 @@ export function DayEditor({
                     ))}
                   </ul>
                 )}
-                {replacing && <Candidates picking={picking} options={options} stats={stats} axis={axis} fmt={fmt} settings={settings} focus={focus} onChoose={choose} onCancel={() => setPicking(null)} />}
+                {replacing && <Candidates picking={picking} options={options} stats={stats} axis={axis} fmt={fmt} settings={settings} focus={focus} onChoose={choose} onRetime={retime} onCancel={() => setPicking(null)} />}
               </li>
             );
           })}
@@ -304,7 +307,7 @@ export function DayEditor({
                 <span>–</span>
                 <TimeSelect label="加班結束時間" value={picking.end} fmt={fmt} from={picking.start + 0.5} to={Math.min(30, Math.ceil(axis.to) + 2)} onChange={(end) => setPicking({ ...picking, end })} />
               </div>
-              <Candidates picking={picking} options={options} stats={stats} axis={axis} fmt={fmt} settings={settings} focus={focus} onChoose={choose} onCancel={() => setPicking(null)} />
+              <Candidates picking={picking} options={options} stats={stats} axis={axis} fmt={fmt} settings={settings} focus={focus} onChoose={choose} onRetime={retime} onCancel={() => setPicking(null)} />
             </div>
           ) : (
             <button type="button" className="btn small de-add-btn" onClick={() => setPicking({ mode: 'add', ...firstGap(ctx, shifts, replacedIds, date) })}>
@@ -337,29 +340,126 @@ function WeekLoad({ o, st }: { o: DayOption; st?: AutoEmployeeStat }) {
   );
 }
 
-/** 時間軸：灰底是這天的營業時段，綠色是可以的時間，框線是要排的班 */
+type Span = { start: number; end: number };
+
+/**
+ * 時間軸：灰底是這天要排人的時段，綠色是可以的時間，框線是要排的班，實心是上班時間。
+ * 有 onChange 時可以拖動：拖兩端調整上下班時間，拖中間整段移動（以半小時為單位）。
+ * 放開才更新：候選人的順序不會在拖動中跳動，週班表也不會每移一格就存一次檔。
+ */
 function SpanBar({
   axis,
   shift,
   window,
   target,
+  fmt,
+  onChange,
 }: {
   axis: { from: number; to: number };
-  shift?: { start: number; end: number };
+  shift?: Span;
   window?: { from: number; to: number } | null;
-  target?: { start: number; end: number };
+  target?: Span;
+  fmt?: TimeFormat;
+  onChange?: (next: Span) => void;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ mode: 'start' | 'end' | 'move'; from: number; t0: Span; last: Span } | null>(null);
+  const [draft, setDraft] = useState<Span | null>(null);
   const span = axis.to - axis.from || 1;
+  const pct = (t: number) => Math.min(100, Math.max(0, ((t - axis.from) / span) * 100));
   const pos = (a: number, b: number) => {
-    const left = Math.min(100, Math.max(0, ((a - axis.from) / span) * 100));
-    const right = Math.min(100, Math.max(0, ((b - axis.from) / span) * 100));
-    return { left: `${left}%`, width: `${Math.max(1, right - left)}%` };
+    const left = pct(a);
+    return { left: `${left}%`, width: `${Math.max(1, pct(b) - left)}%` };
   };
+  const editable = onChange ? (target ?? shift) : undefined;
+  const shownTarget = target && (draft ?? target);
+  const shownShift = shift && (draft && !target ? draft : shift);
+  const MIN = 1;
+
+  const timeAt = (clientX: number) => {
+    const r = ref.current!.getBoundingClientRect();
+    return axis.from + ((clientX - r.left) / (r.width || 1)) * span;
+  };
+  /** 指到的地方要拖哪裡：靠近兩端拖端點，中間整段移動，外面拖最近的端點 */
+  const modeAt = (clientX: number, cur: Span) => {
+    const t = timeAt(clientX);
+    const tol = (14 / (ref.current!.getBoundingClientRect().width || 1)) * span;
+    const ds = Math.abs(t - cur.start);
+    const de = Math.abs(t - cur.end);
+    if (ds <= tol && ds <= de) return 'start';
+    if (de <= tol) return 'end';
+    if (t > cur.start && t < cur.end) return 'move';
+    return t <= cur.start ? 'start' : 'end';
+  };
+  const snap = (t: number) => Math.round(t * 2) / 2;
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+  function update(clientX: number) {
+    const d = drag.current!;
+    const t = timeAt(clientX);
+    let { start, end } = d.t0;
+    if (d.mode === 'move') {
+      const len = end - start;
+      start = clamp(start + snap(t - d.from), Math.min(start, axis.from), Math.max(start, axis.to - len));
+      end = start + len;
+    } else if (d.mode === 'start') start = clamp(snap(t), Math.min(start, axis.from), end - MIN);
+    else end = clamp(snap(t), start + MIN, Math.max(end, axis.to));
+    if (start === d.last.start && end === d.last.end) return;
+    d.last = { start, end };
+    setDraft(d.last);
+  }
+  function finish(commit: boolean) {
+    const d = drag.current;
+    drag.current = null;
+    setDraft(null);
+    if (commit && d && (d.last.start !== d.t0.start || d.last.end !== d.t0.end)) onChange!(d.last);
+  }
+
+  const shown = draft ?? editable;
   return (
-    <div className="de-bar" aria-hidden="true">
+    <div
+      ref={ref}
+      className={`de-bar${editable ? ' drag' : ''}${draft ? ' dragging' : ''}`}
+      aria-hidden="true"
+      onPointerDown={
+        editable
+          ? (e) => {
+              if (e.button > 0) return;
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              drag.current = { mode: modeAt(e.clientX, editable), from: timeAt(e.clientX), t0: editable, last: editable };
+              if (drag.current.mode !== 'move') update(e.clientX);
+            }
+          : undefined
+      }
+      onPointerMove={
+        editable
+          ? (e) => {
+              if (drag.current) update(e.clientX);
+              else {
+                const m = modeAt(e.clientX, editable);
+                e.currentTarget.style.cursor = m === 'move' ? 'grab' : 'ew-resize';
+              }
+            }
+          : undefined
+      }
+      onPointerUp={editable ? () => finish(true) : undefined}
+      onPointerCancel={editable ? () => finish(false) : undefined}
+    >
       {window && <span className="de-window" style={pos(window.from, window.to)} />}
-      {shift && <span className="de-span" style={pos(shift.start, shift.end)} />}
-      {target && <span className="de-target" style={pos(target.start, target.end)} />}
+      {shownShift && <span className="de-span" style={pos(shownShift.start, shownShift.end)} />}
+      {shownTarget && <span className="de-target" style={pos(shownTarget.start, shownTarget.end)} />}
+      {shown && (
+        <>
+          <span className="de-grip" style={{ left: `${pct(shown.start)}%` }} />
+          <span className="de-grip" style={{ left: `${pct(shown.end)}%` }} />
+        </>
+      )}
+      {draft && fmt && (
+        <span className="de-drag-time" style={{ left: `${(pct(draft.start) + pct(draft.end)) / 2}%` }}>
+          {formatTime(draft.start, fmt)}–{formatTime(draft.end, fmt)}
+        </span>
+      )}
     </div>
   );
 }
@@ -373,6 +473,7 @@ function Candidates({
   settings,
   focus,
   onChoose,
+  onRetime,
   onCancel,
 }: {
   picking: Picking;
@@ -383,6 +484,8 @@ function Candidates({
   settings: ScheduleContext['settings'];
   focus: number | null;
   onChoose: (o: DayOption, time: { start: number; end: number }) => void;
+  /** 拖動時間軸的外框：調整要排的班 */
+  onRetime: (time: { start: number; end: number }) => void;
   onCancel: () => void;
 }) {
   const target = { start: picking.start, end: picking.end };
@@ -442,7 +545,7 @@ function Candidates({
             這天要排人的時段
           </li>
         </ul>
-        <p>綠色蓋滿外框＝整個班都可以；外框裡沒有綠色的部分是他不能上的時間，按「{picking.mode === 'replace' ? '換成' : '排'}」只會排他可以的那段。</p>
+        <p>綠色蓋滿外框＝整個班都可以；外框裡沒有綠色的部分是他不能上的時間，按「{picking.mode === 'replace' ? '換成' : '排'}」只會排他可以的那段。拖動外框的兩端或中間可以直接調整要排的時段。</p>
       </div>
       {focusOff && (
         <p className="de-focus-off" role="status">
@@ -464,7 +567,7 @@ function Candidates({
                 可以 {formatTime(o.window!.from, fmt)}–{formatTime(o.window!.to, fmt)}
                 {fit.full ? <span className="chip chip-fit">整個班都可以</span> : <span className="chip chip-part">只能 {formatTime(fit.start, fmt)}–{formatTime(fit.end, fmt)}</span>}
               </div>
-              <SpanBar axis={axis} window={o.window} target={target} />
+              <SpanBar axis={axis} window={o.window} target={target} fmt={fmt} onChange={onRetime} />
               {(o.notes.length > 0 || over) && (
                 <ul className="de-notes">
                   {over && <li className="warn">會超過本週最高工時 {o.maxHours} 小時</li>}
