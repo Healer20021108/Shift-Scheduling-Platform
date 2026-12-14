@@ -1,8 +1,8 @@
 import { Router, type Request } from 'express';
 import { settingsError } from '../shared/settings';
 import { autoBreak } from '../shared/calc';
-import { autoSchedule, isPlain, type ProposedShift } from '../shared/autoschedule';
-import { previewTotals, proposedEntry } from '../shared/dayEdit';
+import { isPlain, type ProposedShift } from '../shared/autoschedule';
+import { buildAutoPreview, scheduleRevision } from '../shared/autoPreview';
 import { addDays, diffDays, isValidDate, isValidMonth, monthDates, weekdayIndex } from '../shared/dates';
 import {
   normalizeSettings,
@@ -159,15 +159,12 @@ function newShift(storeId: number, shift: ProposedShift): EntryInput {
   };
 }
 
-/** 供預覽比對資料是否異動，使用在 Node 與離線版都可同步計算的 FNV-1a。 */
-function scheduleRevision(data: unknown): string {
-  const json = JSON.stringify(data);
-  let hash = 2166136261;
-  for (let i = 0; i < json.length; i++) hash = Math.imul(hash ^ json.charCodeAt(i), 16777619);
-  return (hash >>> 0).toString(36);
+export interface RouteOptions {
+  /** false：不在伺服器上跑自動排班（Cloudflare 免費版），前端改用 schedule-context 自己算 */
+  serverCompute?: boolean;
 }
 
-export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): Router {
+export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>, { serverCompute = true }: RouteOptions = {}): Router {
   const r = Router();
 
   const store = (req: Request) => {
@@ -188,7 +185,7 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): R
 
   // ---------- 登入 ----------
   r.get('/auth/status', (req, res) => {
-    res.json({ authRequired: auth.enabled, canEdit: auth.canEdit(req) });
+    res.json({ authRequired: auth.enabled, canEdit: auth.canEdit(req), compute: serverCompute ? 'server' : 'client' });
   });
 
   r.post('/auth/login', async (req, res) => {
@@ -548,29 +545,12 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>): R
     const weekStart = weekParam(req.body?.weekStart);
     const mode = req.body?.mode === 'replace' ? 'replace' : 'keep';
     const seed = Number.isInteger(req.body?.seed) ? req.body.seed : Math.floor(Math.random() * 1e9);
-    const blank = req.body?.blank === true;
     const error = settingsError(s.settings);
     if (error) throw new HttpError(400, '請先調整門市設定，' + error);
-    const inputs = scheduleInputs(s, weekStart);
-    // 草稿期間週班表上同一格已經有班或休假：以週班表為準，草稿的班拿掉
-    const taken = new Set(
-      inputs.entries.filter((e) => e.employeeId !== null && !(mode === 'replace' && isPlain(e))).map((e) => `${e.employeeId}|${e.date}`),
-    );
-    const fixed = parseDraftShifts(req.body?.fixed, s.id, weekStart).filter((sh) => !taken.has(`${sh.employeeId}|${sh.date}`));
-    const revision = scheduleRevision(inputs);
-    const result = autoSchedule({
-      ...inputs,
-      entries: [...inputs.entries, ...fixed.map((sh, k) => proposedEntry(sh, -(k + 1), s.id))],
-      employees: inputs.employees.filter((e) => e.active),
-      mode,
-      seed,
-      timeLimitMs: 1500,
-      evaluateOnly: blank,
-    });
-    const shifts = [...fixed, ...result.shifts];
-    const totals = previewTotals(inputs, shifts, result.replacedIds);
-    // context：前端單日調整時，用同一份資料即時檢查，不必再問伺服器
-    res.json({ ...result, shifts, ...totals, seed, mode, weekStart, revision, context: inputs });
+    const fixed = parseDraftShifts(req.body?.fixed, s.id, weekStart);
+    // Cloudflare 免費版每次請求的 CPU 時間很短，由瀏覽器自己算（見 client/autoCompute.ts）
+    if (!serverCompute) throw new HttpError(501, '自動排班改在瀏覽器計算，請重新整理頁面');
+    res.json(buildAutoPreview(scheduleInputs(s, weekStart), { storeId: s.id, mode, seed, blank: req.body?.blank === true, fixed }));
   });
 
   /** 週班表的單日調整：可上班時間、前後週的班等，前端用來列出誰可以上班 */

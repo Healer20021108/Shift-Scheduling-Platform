@@ -115,6 +115,34 @@ npm run dev
 
 同一個 Wi-Fi 下的手機或平板，可以用 `http://電腦的IP:5173` 連進來。
 
+## Cloudflare 免費版（多裝置同步）
+
+不用自己準備伺服器、不用 Google 帳號，免費放到 Cloudflare 上。所有裝置打開同一個網址，看到的是同一份班表，在手機改完、電腦重新整理就看得到。修改需要輸入管理者密碼。
+
+- 網頁放在 Cloudflare Workers，資料存在一個 SQLite Durable Object（Cloudflare 的資料庫，免費方案可用），網站不會休眠，資料也不會因為重新部署而消失。
+- 免費方案的額度（每天 10 萬次請求、5 GB 儲存空間）一間門市用不完。
+- 免費方案每次請求能用的計算時間很短，所以「自動排班」改在使用者的手機或電腦上計算（和試用版一樣），手機大約要幾秒鐘。
+
+**第一次設定（大約 10 分鐘）**
+
+1. 到 [dash.cloudflare.com](https://dash.cloudflare.com) 用 email 註冊（不需要 Google 帳號，也不需要信用卡）。
+2. 左側選 **Workers & Pages** → **Create** → **Import a repository**，連結 GitHub 帳號，選這個存放庫。存放庫保持私人也可以。
+3. 設定：
+   - Project name：`shift-scheduling`（要和 `wrangler.toml` 的 `name` 相同）
+   - Build command：`npm run build:cf`
+   - Deploy command：`npx wrangler deploy`
+   - 其他保持預設，按 **Deploy**。
+4. 部署完成後，到這個 Worker 的 **Settings → Variables and Secrets** → **Add**：類型選 **Secret**，名稱 `ADMIN_PASSWORD`，值填管理者密碼，儲存並部署。**沒有設定密碼時，網站只能查看、不能修改**，避免任何拿到網址的人都能改班表。
+5. 打開 Cloudflare 給的網址（類似 `https://shift-scheduling.你的帳號.workers.dev`），按右上角「登入編輯」輸入密碼。手機、平板用同一個網址即可，iPhone 可以「分享 → 加入主畫面」。
+
+之後每次推送到 `main`，Cloudflare 會自動重新部署，資料會保留。
+
+**要注意**
+
+- 第一次啟動是一間空白的「我的門市」。想先看示範資料，在第一次部署前到 **Variables and Secrets** 加一個一般變數 `SEED_DEMO`，值填 `true`。
+- 試用版（GitHub Pages）的資料不會自動搬過來，需要在雲端版重新輸入。
+- 在自己電腦上測試 Cloudflare 版：`npm run cf:dev`，打開 http://localhost:8787 ，密碼是 `dev`。
+
 ## 免費試用版（GitHub Pages）
 
 不需要伺服器的版本：資料存在每台裝置瀏覽器內建的資料庫（IndexedDB）裡，只要不清除這個網站的資料就會一直保留，沒有網路也能打開。適合自己在手機上試用。
@@ -196,6 +224,7 @@ npm run typecheck  # TypeScript 型別檢查
 src/
   shared/   前後端共用：資料型別、日期、工時與人力計算、勞基法提醒、自動排班演算法（autoschedule.ts）
   server/   Express API、SQLite 資料庫（node:sqlite）、登入、示範資料
+  cloudflare/  Cloudflare 免費版：Worker 入口、Durable Object 的 SQLite 轉接（設定在 wrangler.toml）
   client/   React 前端
     views/       週班表、月班表、排班（含單日調整）、員工、設定
     local/       試用版：在瀏覽器裡執行同一份 API（sql.js + IndexedDB + Web Worker）

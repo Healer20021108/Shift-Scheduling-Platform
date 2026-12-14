@@ -25,7 +25,7 @@ describe('試用版（瀏覽器資料庫）', () => {
     expect(stores[0].settings.auto.openSkill).toBe('訂貨');
     const emps = (await b.handle('GET', '/stores/1/employees')).data as Employee[];
     expect(emps.map((e) => e.nameEn).slice(0, 3)).toEqual(['Wayne', 'Emily', 'Kelly']);
-    expect((await b.handle('GET', '/auth/status')).data).toEqual({ authRequired: false, canEdit: true });
+    expect((await b.handle('GET', '/auth/status')).data).toEqual({ authRequired: false, canEdit: true, compute: 'server' });
     expect((await b.handle('GET', '/nope')).status).toBe(404);
     // 驗證錯誤一樣回 400 和中文訊息
     const bad = await b.handle('PUT', '/stores/1/entries', { employeeId: emps[0].id, date: 'x', type: 'shift' });

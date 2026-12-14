@@ -39,7 +39,7 @@ describe('API', () => {
     const login = await call('POST', '/auth/login', { password: 'secret' });
     expect(login.status).toBe(200);
     token = login.data.token;
-    expect((await call('GET', '/auth/status', undefined, token)).data).toEqual({ authRequired: true, canEdit: true });
+    expect((await call('GET', '/auth/status', undefined, token)).data).toEqual({ authRequired: true, canEdit: true, compute: 'server' });
   });
 
   it('排班、同一天覆寫、檢查時間、複製週', async () => {
