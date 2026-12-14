@@ -117,6 +117,8 @@ export type SqlValue = null | number | bigint | string | Uint8Array;
 export interface SqlDatabase {
   exec(sql: string): void;
   prepare(sql: string): SqlStatement;
+  /** 有的環境不能用 BEGIN／COMMIT（Cloudflare Durable Objects），由它自己提供交易 */
+  transaction?<T>(fn: () => T): T;
 }
 
 /** 參數可以是依序的 ? 參數，或一個物件對應 $name 參數（物件的 key 不含 $） */
@@ -252,6 +254,7 @@ export function initDatabase<T extends SqlDatabase>(db: T): T {
 
 export function createRepo(db: SqlDatabase) {
   function tx<T>(fn: () => T): T {
+    if (db.transaction) return db.transaction(fn);
     db.exec('BEGIN');
     try {
       const result = fn();

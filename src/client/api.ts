@@ -17,6 +17,8 @@ import type {
 } from '../shared/types';
 
 import { LOCAL_MODE, localRequest } from '@local';
+import { computeAutoPreview } from './autoCompute';
+import { settingsError } from '../shared/settings';
 
 export type AutoPreview = AutoScheduleResult & {
   seed: number;
@@ -87,8 +89,35 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return data as T;
 }
 
+/** 自動排班在哪裡算：Cloudflare 免費版回傳 client，由瀏覽器自己算 */
+let computeIn: 'server' | 'client' = 'server';
+
+/** 在瀏覽器裡產生預覽：拿 schedule-context 的資料，用和伺服器同一份程式計算 */
+async function autoScheduleHere(
+  storeId: number,
+  weekStart: string,
+  mode: 'keep' | 'replace',
+  seed: number | undefined,
+  opts: { blank?: boolean; fixed?: ProposedShift[] },
+): Promise<AutoPreview> {
+  const inputs = await api.scheduleContext(storeId, weekStart);
+  const error = settingsError(inputs.settings);
+  if (error) throw new ApiError(400, '請先調整門市設定，' + error);
+  return computeAutoPreview(inputs, {
+    storeId,
+    mode,
+    seed: seed ?? Math.floor(Math.random() * 1e9),
+    blank: opts.blank === true,
+    fixed: opts.fixed ?? [],
+  });
+}
+
 export const api = {
-  authStatus: () => request<{ authRequired: boolean; canEdit: boolean }>('GET', '/auth/status'),
+  authStatus: async () => {
+    const r = await request<{ authRequired: boolean; canEdit: boolean; compute?: 'server' | 'client' }>('GET', '/auth/status');
+    computeIn = r.compute === 'client' ? 'client' : 'server';
+    return r;
+  },
   login: (password: string) => request<{ token: string | null }>('POST', '/auth/login', { password }),
 
   stores: () => request<Store[]>('GET', '/stores'),
@@ -134,7 +163,17 @@ export const api = {
     mode: 'keep' | 'replace',
     seed?: number,
     opts: { blank?: boolean; fixed?: ProposedShift[] } = {},
-  ) => request<AutoPreview>('POST', `/stores/${storeId}/auto-schedule`, { weekStart, mode, seed, ...opts }),
+  ): Promise<AutoPreview> => {
+    if (computeIn === 'client') return autoScheduleHere(storeId, weekStart, mode, seed, opts);
+    return request<AutoPreview>('POST', `/stores/${storeId}/auto-schedule`, { weekStart, mode, seed, ...opts }).catch((err) => {
+      // 伺服器不算（例如剛換成 Cloudflare 版）：改在瀏覽器算
+      if (err instanceof ApiError && err.status === 501) {
+        computeIn = 'client';
+        return autoScheduleHere(storeId, weekStart, mode, seed, opts);
+      }
+      throw err;
+    });
+  },
   scheduleContext: (storeId: number, weekStart: string) => request<ScheduleContext>('GET', `/stores/${storeId}/schedule-context/${weekStart}`),
   applyAutoSchedule: (storeId: number, { weekStart, shifts, replacedIds, revision, mode }: AutoPreview) =>
     request<{ created: number; skipped: number; removed: number }>('POST', `/stores/${storeId}/auto-schedule/apply`, {

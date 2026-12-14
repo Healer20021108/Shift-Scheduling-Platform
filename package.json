@@ -6,6 +6,9 @@
     "dev": "concurrently -k -n api,web -c blue,green \"tsx watch src/server/index.ts\" \"vite\"",
     "build": "vite build && esbuild src/server/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server/index.js",
     "build:pages": "vite build --mode pages",
+    "build:cf": "vite build",
+    "cf:dev": "vite build && npx --yes wrangler@4 dev --var SEED_DEMO:true --var ADMIN_PASSWORD:dev",
+    "cf:deploy": "vite build && npx --yes wrangler@4 deploy",
     "start": "node --disable-warning=ExperimentalWarning dist/server/index.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

@@ -1,0 +1,25 @@
+# Cloudflare 免費版（Workers + SQLite Durable Object），部署方式見 README「Cloudflare 免費版」。
+name = "shift-scheduling"
+main = "src/cloudflare/worker.ts"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+# API 程式和正式版共用；express 換成不需要 Node.js 的極簡 Router
+[alias]
+"express" = "./src/client/local/express-shim.ts"
+
+# 網頁（npm run build:cf 產生）
+[assets]
+directory = "./dist/client"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+# 資料庫：一個 SQLite Durable Object（免費方案可用）
+[[durable_objects.bindings]]
+name = "SCHEDULE"
+class_name = "ScheduleStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ScheduleStore"]
