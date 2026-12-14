@@ -3,6 +3,8 @@ name = "shift-scheduling"
 main = "src/cloudflare/worker.ts"
 compatibility_date = "2025-09-01"
 compatibility_flags = ["nodejs_compat"]
+# 開啟 https://shift-scheduling.<帳號子網域>.workers.dev 網址（每次部署都保持開啟）
+workers_dev = true
 
 # API 程式和正式版共用；express 換成不需要 Node.js 的極簡 Router
 [alias]
