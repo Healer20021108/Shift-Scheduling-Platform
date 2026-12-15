@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   coverage,
   entryHours,
-  fullName,
   isInStore,
   isWorking,
   laborMetrics,
@@ -19,6 +18,7 @@ import {
   addDays,
   isValidDate,
   isWeekend,
+  monthOf,
   shortDate,
   startOfWeek,
   todayLocal,
@@ -30,7 +30,8 @@ import type { DayNote, Employee, Entry, ScheduleData, SpecialDay, StoreSettings,
 import { api } from '../api';
 import { useApp } from '../context';
 import { navigate, useIsPhone, usePeriodKeys, useSwipe } from '../hooks';
-import { downloadCsv } from '../export';
+import { XLSX_TYPE, downloadFile } from '../export';
+import { weekExcelBytes, weekExcelFileName } from '../weekExcel';
 import { EntryEditor, type EditTarget } from '../components/EntryEditor';
 import { isPlain } from '../../shared/autoschedule';
 import { WeekDayEditor } from './WeekDayEditor';
@@ -50,7 +51,7 @@ const emptyNote = (storeId: number, date: string): DayNote => ({
 });
 
 export function WeekView({ date, openMetrics }: { date: string | null; openMetrics?: boolean }) {
-  const { store, allEmployees, employees: activeEmployees, canEdit, timeFormat: fmt, run } = useApp();
+  const { store, allEmployees, employees: activeEmployees, canEdit, timeFormat: fmt, run, notify } = useApp();
   const settings = store!.settings;
   const isPhone = useIsPhone();
   const focus = date && isValidDate(date) ? date : todayLocal();
@@ -62,6 +63,7 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
   const [edit, setEdit] = useState<EditTarget | null>(null);
   const [noteDate, setNoteDate] = useState<string | null>(null);
   const [copyOpen, setCopyOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [showMetrics, setShowMetrics] = useState(() => openMetrics || localStorage.getItem('shift.showMetrics') === '1');
   const [phoneMode, setPhoneMode] = useState<'day' | 'person'>('day');
   const [selectedDay, setSelectedDay] = useState(focus);
@@ -139,23 +141,32 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
   };
   const openDay = canEdit && activeEmployees.length ? (d: string) => setDayEdit({ date: d, focus: null, replace: false }) : undefined;
 
-  const exportCsv = () => {
-    if (!view) return;
-    const header = ['員工編號', '姓名', '職級', ...dates.map((d) => `${shortDate(d)}(${WEEKDAY_ZH[weekdayIndex(d)]})`), '工時'];
-    const rows = view.rows.map((emp) => [
-      emp.code,
-      fullName(emp),
-      emp.position,
-      ...dates.map((d) => cellCsv(view.byEmp.get(`${emp.id}|${d}`), settings, fmt)),
-      formatHours(view.empHours.get(emp.id) ?? 0),
-    ]);
-    for (const g of view.guests) {
-      rows.push(['', g, '支援', ...dates.map((d) => cellCsv(view.byGuest.get(`${g}|${d}`), settings, fmt)), '']);
+  /** 匯出 Excel：版面和店裡原本的週班表一樣 */
+  const exportExcel = async () => {
+    if (!view || !data) return;
+    setExporting(true);
+    try {
+      const month = monthOf(dates[3]);
+      // 正職當月工時／休假天數；讀不到就用門市預設
+      const mm = await api.month(store!.id, month).catch(() => null);
+      const bytes = weekExcelBytes({
+        storeName: store!.name,
+        settings,
+        weekStart,
+        employees: view.rows,
+        entries: view.weekEntries,
+        dayNotes: data.dayNotes,
+        specialDays: data.specialDays,
+        meta,
+        ft: { month, hours: mm?.ftHours ?? settings.ftMonthlyHours, offDays: mm?.ftOffDays ?? settings.ftMonthlyOffDays },
+        duties: view.duties,
+      });
+      downloadFile(weekExcelFileName(store!.name, weekStart), bytes, XLSX_TYPE);
+    } catch (err) {
+      notify(`匯出失敗：${err instanceof Error ? err.message : String(err)}`, 'error');
+    } finally {
+      setExporting(false);
     }
-    rows.push(['', '每日工時', '', ...view.summaries.map((s) => formatHours(s.scheduledHours)), formatHours(view.metrics.scheduledHours)]);
-    rows.push(['', '早班值班', '', ...view.duties.map((d) => d.early), '']);
-    rows.push(['', '晚班值班', '', ...view.duties.map((d) => d.late), '']);
-    downloadCsv(`${store!.name}_週班表_${weekStart}.csv`, [header, ...rows]);
   };
 
   const isThisWeek = startOfWeek(todayLocal()) === weekStart;
@@ -213,9 +224,15 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
             <Icon name="print" size={16} />
             <span className="hide-sm">列印</span>
           </button>
-          <button className="btn small" aria-label="匯出" onClick={exportCsv} disabled={!view}>
+          <button
+            className="btn small"
+            aria-label="匯出 Excel"
+            title="匯出 Excel（和店裡的週班表相同格式）"
+            onClick={exportExcel}
+            disabled={!view || exporting}
+          >
             <Icon name="download" size={16} />
-            <span className="hide-sm">匯出</span>
+            <span className="hide-sm">匯出 Excel</span>
           </button>
         </div>
       </div>
@@ -349,13 +366,6 @@ const NO_ENTRY: Entry = {
   training: false,
   note: '',
 };
-
-function cellCsv(e: Entry | undefined, s: StoreSettings, fmt: TimeFormat): string {
-  if (!e) return '';
-  if (!isWorking(e)) return OFF_LABEL[e.type]?.short ?? '';
-  const extra = [e.tag, e.location && `支援${e.location}`, e.training && '訓練'].filter(Boolean).join(' ');
-  return `${shiftText(e, fmt, '~')} (${formatHours(entryHours(e, s))})${extra ? ' ' + extra : ''}`;
-}
 
 interface WeekViewData {
   weekEntries: Entry[];
