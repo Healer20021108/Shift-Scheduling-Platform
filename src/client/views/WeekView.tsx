@@ -26,12 +26,13 @@ import {
   weekdayIndex,
 } from '../../shared/dates';
 import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
-import type { DayNote, Employee, Entry, ScheduleData, SpecialDay, StoreSettings, WeekMeta } from '../../shared/types';
+import type { DayNote, Employee, Entry, MonthMeta, ScheduleData, SpecialDay, StoreSettings, WeekMeta } from '../../shared/types';
 import { api } from '../api';
 import { useApp } from '../context';
 import { navigate, useIsPhone, usePeriodKeys, useSwipe } from '../hooks';
 import { XLSX_TYPE, downloadFile } from '../export';
-import { weekExcelBytes, weekExcelFileName } from '../weekExcel';
+import { buildWeekSheet, weekExcelBytes, weekExcelFileName, type WeekExcelInput } from '../weekExcel';
+import { ExcelPreview } from '../components/ExcelPreview';
 import { EntryEditor, type EditTarget } from '../components/EntryEditor';
 import { isPlain } from '../../shared/autoschedule';
 import { WeekDayEditor } from './WeekDayEditor';
@@ -64,6 +65,10 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
   const [noteDate, setNoteDate] = useState<string | null>(null);
   const [copyOpen, setCopyOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  /** 一般版面或 Excel 版面（和匯出的檔案一樣） */
+  const [layout, setLayout] = useState<'list' | 'excel'>(() => (localStorage.getItem('shift.weekLayout') === 'excel' ? 'excel' : 'list'));
+  /** 正職當月工時／休假天數（Excel 表頭用） */
+  const [monthMeta, setMonthMeta] = useState<{ storeId: number; month: string; data: MonthMeta | null } | null>(null);
   const [showMetrics, setShowMetrics] = useState(() => openMetrics || localStorage.getItem('shift.showMetrics') === '1');
   const [phoneMode, setPhoneMode] = useState<'day' | 'person'>('day');
   const [selectedDay, setSelectedDay] = useState(focus);
@@ -141,27 +146,60 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
   };
   const openDay = canEdit && activeEmployees.length ? (d: string) => setDayEdit({ date: d, focus: null, replace: false }) : undefined;
 
+  const excelMonth = monthOf(dates[3]);
+  /** 匯出和預覽共用的資料；正職當月工時／休假天數讀不到就用門市預設 */
+  const excelInput = (mm: MonthMeta | null): WeekExcelInput | null =>
+    view && data
+      ? {
+          storeName: store!.name,
+          settings,
+          weekStart,
+          employees: view.rows,
+          entries: view.weekEntries,
+          dayNotes: data.dayNotes,
+          specialDays: data.specialDays,
+          meta,
+          ft: { month: excelMonth, hours: mm?.ftHours ?? settings.ftMonthlyHours, offDays: mm?.ftOffDays ?? settings.ftMonthlyOffDays },
+          duties: view.duties,
+        }
+      : null;
+
+  const storeId = store!.id;
+  useEffect(() => {
+    if (layout !== 'excel' || (monthMeta?.storeId === storeId && monthMeta.month === excelMonth)) return;
+    let alive = true;
+    api
+      .month(storeId, excelMonth)
+      .catch(() => null)
+      .then((m) => alive && setMonthMeta({ storeId, month: excelMonth, data: m }));
+    return () => {
+      alive = false;
+    };
+  }, [layout, storeId, excelMonth, monthMeta]);
+
+  const currentMonthMeta = monthMeta?.storeId === storeId && monthMeta.month === excelMonth ? monthMeta.data : null;
+  const excelSheet = useMemo(() => {
+    if (layout !== 'excel') return null;
+    const input = excelInput(currentMonthMeta);
+    return input ? buildWeekSheet(input) : null;
+    // excelInput 只用到下面這些值
+  }, [layout, view, data, meta, currentMonthMeta, store, settings, weekStart, excelMonth]);
+
+  const toggleLayout = () => {
+    const next = layout === 'excel' ? 'list' : 'excel';
+    localStorage.setItem('shift.weekLayout', next);
+    setLayout(next);
+  };
+
   /** 匯出 Excel：版面和店裡原本的週班表一樣 */
   const exportExcel = async () => {
     if (!view || !data) return;
     setExporting(true);
     try {
-      const month = monthOf(dates[3]);
-      // 正職當月工時／休假天數；讀不到就用門市預設
-      const mm = await api.month(store!.id, month).catch(() => null);
-      const bytes = weekExcelBytes({
-        storeName: store!.name,
-        settings,
-        weekStart,
-        employees: view.rows,
-        entries: view.weekEntries,
-        dayNotes: data.dayNotes,
-        specialDays: data.specialDays,
-        meta,
-        ft: { month, hours: mm?.ftHours ?? settings.ftMonthlyHours, offDays: mm?.ftOffDays ?? settings.ftMonthlyOffDays },
-        duties: view.duties,
-      });
-      downloadFile(weekExcelFileName(store!.name, weekStart), bytes, XLSX_TYPE);
+      const mm = await api.month(store!.id, excelMonth).catch(() => null);
+      const input = excelInput(mm);
+      if (!input) return;
+      downloadFile(weekExcelFileName(store!.name, weekStart), weekExcelBytes(input), XLSX_TYPE);
     } catch (err) {
       notify(`匯出失敗：${err instanceof Error ? err.message : String(err)}`, 'error');
     } finally {
@@ -220,6 +258,16 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
               <span className="hide-sm">複製上週</span>
             </button>
           )}
+          <button
+            className={`btn small${layout === 'excel' ? ' active' : ''}`}
+            aria-pressed={layout === 'excel'}
+            aria-label="Excel 版面"
+            title="切換成和匯出 Excel 一樣的版面，先看看匯出長什麼樣子"
+            onClick={toggleLayout}
+          >
+            <Icon name="sheet" size={16} />
+            <span className="hide-sm">Excel 版面</span>
+          </button>
           <button className="btn small hide-phone" aria-label="列印" onClick={() => window.print()}>
             <Icon name="print" size={16} />
             <span className="hide-sm">列印</span>
@@ -258,6 +306,12 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
             </>
           )}
         </Empty>
+      ) : layout === 'excel' ? (
+        excelSheet ? (
+          <ExcelPreview sheet={excelSheet} />
+        ) : (
+          <div className="loading">載入中…</div>
+        )
       ) : isPhone ? (
         <PhoneWeek
           view={view}
@@ -289,7 +343,7 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
       )}
 
       {view && view.warnings.length > 0 && <WarningSummary warnings={view.warnings} employees={view.rows} />}
-      {meta?.remarks && <p className="print-only remarks">備註：{meta.remarks}</p>}
+      {meta?.remarks && layout !== 'excel' && <p className="print-only remarks">備註：{meta.remarks}</p>}
 
       {edit && view && (
         <EntryEditor

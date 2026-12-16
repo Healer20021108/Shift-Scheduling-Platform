@@ -2914,3 +2914,39 @@ th .special-badge {
   background: #fff1dc;
   color: #a35c00;
 }
+
+/* ---------- 週班表：Excel 版面預覽 ---------- */
+.excel-preview {
+  overflow: auto;
+  background: #fff;
+  border: 1px solid var(--border, #ddd);
+  border-radius: 8px;
+  padding: 2px;
+  color: #000;
+}
+.excel-sheet {
+  border-collapse: collapse;
+  table-layout: fixed;
+  background: #fff;
+  color: #000;
+  line-height: 1.25;
+}
+.excel-sheet td {
+  padding: 0 3px;
+  overflow: visible;
+}
+/* 最右邊一欄的字不要超出表格（瀏覽器的字比 Excel 寬一點） */
+.excel-sheet td:last-child {
+  overflow: hidden;
+  text-overflow: clip;
+}
+@media print {
+  .excel-preview {
+    overflow: visible;
+    border: none;
+    padding: 0;
+  }
+  .excel-sheet {
+    zoom: var(--print-zoom) !important;
+  }
+}
