@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyDayAction, dayOptions, firstGap, fitShift, previewTotals, reviewPreview, type ScheduleContext } from '../src/shared/dayEdit';
+import { applyDayAction, compareCandidates, coversShift, dayOptions, firstGap, fitShift, previewTotals, reviewPreview, type ScheduleContext } from '../src/shared/dayEdit';
 import { addDays, weekDates } from '../src/shared/dates';
 import { defaultSettings, type Availability } from '../src/shared/types';
 import { makeEmployee, makeOff, makeShift } from './helpers';
@@ -112,5 +112,30 @@ describe('排班預覽的人力成本目標', () => {
   it('週班表手動填的人力成本目標也用在排班預覽', () => {
     expect(Math.round(previewTotals(ctx({ revenue: 185000, laborCost: 46986 }), [], []).metrics.targetHours!)).toBe(247);
     expect(Math.round(previewTotals(ctx({ revenue: 185000 }), [], []).metrics.targetHours!)).toBe(175);
+  });
+});
+
+describe('單日調整的候選人排序', () => {
+  it('可以上班的時間完整蓋住要排的班：剛好對齊也算', () => {
+    const shift = { start: 14, end: 22 };
+    expect(coversShift({ from: 14, to: 22 }, shift)).toBe(true);
+    expect(coversShift({ from: 10, to: 22.5 }, shift)).toBe(true);
+    expect(coversShift({ from: 14.5, to: 22 }, shift)).toBe(false);
+    expect(coversShift({ from: 10, to: 21.5 }, shift)).toBe(false);
+  });
+
+  it('完整蓋住的人往上提；其次不超過工時上限、整個班、離公平工時差最多', () => {
+    const r = (id: number, covers: boolean, over = false, full = covers, gap = 0) => ({ id, covers, over, full, gap });
+    const list = [
+      r(1, false, false, false, 30), // 只能上一部分，但差很多工時
+      r(2, true, true), // 蓋住，但會超過工時上限
+      r(3, true, false, false, 5), // 蓋住，但本週剩下工時不夠、建議的班被縮短
+      r(4, true, false, true, 2),
+      r(5, true, false, true, 10),
+      r(6, false, false, false, 40),
+    ];
+    expect([...list].sort((a, b) => compareCandidates(a, b, null)).map((x) => x.id)).toEqual([5, 4, 3, 2, 6, 1]);
+    // 從格子點進來的人還是排第一
+    expect([...list].sort((a, b) => compareCandidates(a, b, 1)).map((x) => x.id)).toEqual([1, 5, 4, 3, 2, 6]);
   });
 });
