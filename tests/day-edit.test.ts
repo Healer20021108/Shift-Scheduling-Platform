@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyDayAction, dayOptions, firstGap, fitShift, reviewPreview, type ScheduleContext } from '../src/shared/dayEdit';
+import { applyDayAction, dayOptions, firstGap, fitShift, previewTotals, reviewPreview, type ScheduleContext } from '../src/shared/dayEdit';
 import { addDays, weekDates } from '../src/shared/dates';
 import { defaultSettings, type Availability } from '../src/shared/types';
 import { makeEmployee, makeOff, makeShift } from './helpers';
@@ -105,5 +105,12 @@ describe('自動排班預覽：單日調整', () => {
     expect(swapped).toEqual([shift(2, 0, 12, 17.5), shift(1, 1), shift(3, 0, 10, 17.5)]);
     // 原本的陣列不會被改
     expect(list).toHaveLength(3);
+  });
+});
+
+describe('排班預覽的人力成本目標', () => {
+  it('週班表手動填的人力成本目標也用在排班預覽', () => {
+    expect(Math.round(previewTotals(ctx({ revenue: 185000, laborCost: 46986 }), [], []).metrics.targetHours!)).toBe(247);
+    expect(Math.round(previewTotals(ctx({ revenue: 185000 }), [], []).metrics.targetHours!)).toBe(175);
   });
 });

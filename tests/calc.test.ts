@@ -65,6 +65,22 @@ describe('每日統計與人力指標', () => {
     expect(m.diffHours).toBe(-171);
     // 員工 200 元（含外派），支援人員以平均時薪 190 計
     expect(m.estLaborCost).toBe((16 + 5.5) * 200 + 7.5 * 190);
+    expect(m.targetCostManual).toBe(false);
+  });
+  it('手動填的人力成本目標取代營業額 × %，沒有營業額也能算目標時數', () => {
+    const settings = { ...s, laborPctTarget: 18, avgWage: 190 };
+    const m = laborMetrics(185000, entries, [emp(1), emp(2), emp(3)], settings, 46986);
+    expect(m.targetCost).toBe(46986);
+    expect(m.targetCostManual).toBe(true);
+    expect(Math.round(m.targetHours!)).toBe(247);
+    expect(Math.round(m.diffHours!)).toBe(29 - 247);
+    expect(Math.round(m.targetProductivity!)).toBe(748);
+    const noRevenue = laborMetrics(null, entries, [emp(1)], settings, 19000);
+    expect(noRevenue.targetHours).toBe(100);
+    expect(noRevenue.targetProductivity).toBeNull();
+    expect(noRevenue.estLaborPct).toBeNull();
+    // 沒填（null）就照舊用營業額計算
+    expect(laborMetrics(185000, entries, [emp(1)], settings, null).targetCost).toBe(33300);
   });
   const basic = defaultSettings();
   basic.auto.peaks = [];

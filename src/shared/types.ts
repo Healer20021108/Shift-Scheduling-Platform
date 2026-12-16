@@ -203,6 +203,8 @@ export interface WeekMeta {
   storeId: number;
   weekStart: string;
   revenueForecast: number | null;
+  /** 人力成本目標，手動填寫；null 代表用預估營業額 × 人力成本目標 % 自動計算 */
+  laborCostTarget: number | null;
   dutyManager: string;
   remarks: string;
 }

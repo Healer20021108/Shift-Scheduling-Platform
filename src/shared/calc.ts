@@ -109,6 +109,8 @@ export function summarizeDay(date: string, entries: Entry[], s: StoreSettings): 
 export interface LaborMetrics {
   revenue: number | null;
   targetCost: number | null;
+  /** 人力成本目標是手動填的（不是營業額 × %） */
+  targetCostManual: boolean;
   targetHours: number | null;
   /** 已排時數：本店工時加上本店員工外派的工時 */
   scheduledHours: number;
@@ -119,12 +121,16 @@ export interface LaborMetrics {
   estLaborPct: number | null;
 }
 
-/** 依預估營業額換算目標排班時數（公式與紙本週班表相同的概念） */
+/**
+ * 依預估營業額換算目標排班時數（公式與紙本週班表相同的概念）。
+ * 有手動填人力成本目標時用手動的數字，沒有填營業額也能算目標時數。
+ */
 export function laborMetrics(
   revenue: number | null,
   entries: Entry[],
   employees: Employee[],
   s: StoreSettings,
+  laborCostTarget: number | null = null,
 ): LaborMetrics {
   const wageOf = new Map(employees.map((e) => [e.id, e.hourlyWage]));
   let scheduledHours = 0;
@@ -137,11 +143,13 @@ export function laborMetrics(
     estLaborCost += h * wage;
   }
   const hasRevenue = revenue !== null && revenue > 0;
-  const targetCost = hasRevenue ? (revenue * s.laborPctTarget) / 100 : null;
+  const manual = laborCostTarget !== null && laborCostTarget >= 0;
+  const targetCost = manual ? laborCostTarget : hasRevenue ? (revenue * s.laborPctTarget) / 100 : null;
   const targetHours = targetCost !== null && s.avgWage > 0 ? targetCost / s.avgWage : null;
   return {
     revenue: hasRevenue ? revenue : null,
     targetCost,
+    targetCostManual: manual,
     targetHours,
     scheduledHours,
     diffHours: targetHours !== null ? scheduledHours - targetHours : null,

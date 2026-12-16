@@ -19,6 +19,8 @@ export interface ScheduleContext {
   availability: Availability[];
   specialDays: SpecialDay[];
   revenue: number | null;
+  /** 手動填的人力成本目標；沒有填（或舊版資料沒有這欄）代表用營業額計算 */
+  laborCost?: number | null;
 }
 
 export interface PreviewTotals {
@@ -58,7 +60,7 @@ export function previewTotals(ctx: ScheduleContext, shifts: ProposedShift[], rep
   const dates = weekDates(ctx.weekStart);
   const week = projectEntries(ctx, shifts, replacedIds).filter((e) => dates.includes(e.date));
   return {
-    metrics: laborMetrics(ctx.revenue, week, ctx.employees, ctx.settings),
+    metrics: laborMetrics(ctx.revenue, week, ctx.employees, ctx.settings, ctx.laborCost ?? null),
     dayHours: dates.map((date) => summarizeDay(date, week, ctx.settings).scheduledHours),
   };
 }

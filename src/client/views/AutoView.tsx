@@ -920,7 +920,7 @@ function PreviewPanel({
           {ptHours.length > 1 && <span>兼職工時差距 <b>{formatHours(spread)}</b> 小時</span>}
         </div>
         <p className="hint">總工時含支援、外派及訓練。本店生產工時扣除外派與訓練。
-          {metrics.revenue === null && <a href={`#/week/${preview.weekStart}/metrics`}>在週班表的「人力指標」填寫預估營業額可比較成本目標。</a>}
+          {metrics.targetCost === null && <a href={`#/week/${preview.weekStart}/metrics`}>在週班表的「人力指標」填寫預估營業額或人力成本目標可比較成本目標。</a>}
         </p>
       </details>
 

@@ -131,7 +131,7 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
     const empHours = new Map(
       rows.map((emp) => [emp.id, dates.reduce((sum, d) => sum + entryHours(byEmp.get(`${emp.id}|${d}`) ?? NO_ENTRY, settings), 0)]),
     );
-    const metrics = laborMetrics(meta?.revenueForecast ?? null, weekEntries, allEmployees, settings);
+    const metrics = laborMetrics(meta?.revenueForecast ?? null, weekEntries, allEmployees, settings, meta?.laborCostTarget ?? null);
     return { weekEntries, byEmp, byGuest, rows, guests, allGuestNames, notes, specialOf, summaries, coverages, duties, warnings, warnMap, empHours, metrics };
   }, [data, dates, allEmployees, settings, meta]);
 
