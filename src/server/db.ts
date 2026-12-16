@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS week_meta (
   store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
   week_start TEXT NOT NULL,
   revenue_forecast REAL,
+  labor_cost_target REAL,
   duty_manager TEXT NOT NULL DEFAULT '',
   remarks TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (store_id, week_start)
@@ -239,14 +240,19 @@ function cleanStoredPairs(db: SqlDatabase, store: Store) {
   }
 }
 
+function addMissingColumns(db: SqlDatabase, table: string, columns: readonly (readonly [string, string])[]) {
+  const existing = new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).map((r) => String(r.name)));
+  for (const [name, type] of columns) {
+    if (!existing.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+  }
+}
+
 /** 建立資料表，並補上舊版資料庫缺少的欄位 */
 export function initDatabase<T extends SqlDatabase>(db: T): T {
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
-  const existing = new Set((db.prepare('PRAGMA table_info(employees)').all() as Row[]).map((r) => String(r.name)));
-  for (const [name, type] of EMPLOYEE_COLUMNS) {
-    if (!existing.has(name)) db.exec(`ALTER TABLE employees ADD COLUMN ${name} ${type}`);
-  }
+  addMissingColumns(db, 'employees', EMPLOYEE_COLUMNS);
+  addMissingColumns(db, 'week_meta', [['labor_cost_target', 'REAL']]);
   // 舊版備份可能留有已刪除員工的搭配。要在 SQLite 重新分配相同 id 前清理。
   for (const row of db.prepare('SELECT * FROM stores').all() as Row[]) cleanStoredPairs(db, toStore(row));
   return db;
@@ -487,16 +493,17 @@ export function createRepo(db: SqlDatabase) {
         storeId,
         weekStart,
         revenueForecast: r && r.revenue_forecast !== null ? Number(r.revenue_forecast) : null,
+        laborCostTarget: r && r.labor_cost_target !== null && r.labor_cost_target !== undefined ? Number(r.labor_cost_target) : null,
         dutyManager: r ? String(r.duty_manager) : '',
         remarks: r ? String(r.remarks) : '',
       };
     },
     saveWeekMeta(m: WeekMeta): WeekMeta {
       db.prepare(
-        `INSERT INTO week_meta (store_id, week_start, revenue_forecast, duty_manager, remarks) VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO week_meta (store_id, week_start, revenue_forecast, labor_cost_target, duty_manager, remarks) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (store_id, week_start) DO UPDATE SET revenue_forecast = excluded.revenue_forecast,
-           duty_manager = excluded.duty_manager, remarks = excluded.remarks`,
-      ).run(m.storeId, m.weekStart, m.revenueForecast, m.dutyManager, m.remarks);
+           labor_cost_target = excluded.labor_cost_target, duty_manager = excluded.duty_manager, remarks = excluded.remarks`,
+      ).run(m.storeId, m.weekStart, m.revenueForecast, m.laborCostTarget, m.dutyManager, m.remarks);
       return m;
     },
     getMonthMeta(storeId: number, month: string): MonthMeta {

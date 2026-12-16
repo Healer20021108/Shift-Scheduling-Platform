@@ -199,7 +199,8 @@ export function seedIfEmpty(repo: Repo, withDemo: boolean): void {
     // 上週和這週有班表；下週起留白，可以用「自動排班」試排
     for (const weekOffset of [-7, 0]) {
       const weekStart = addDays(thisWeek, weekOffset);
-      repo.saveWeekMeta({ storeId: store.id, weekStart, revenueForecast: 185000, dutyManager: 'Emily', remarks: REMARKS });
+      // 人力成本目標照門市週班表手動填的數字（目標排班時數 247 小時）
+      repo.saveWeekMeta({ storeId: store.id, weekStart, revenueForecast: 185000, laborCostTarget: 46986, dutyManager: 'Emily', remarks: REMARKS });
       DEMO_WEEK.forEach((row, ei) => {
         row.forEach((cell, day) => {
           if (cell === null) return;

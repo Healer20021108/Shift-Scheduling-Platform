@@ -502,15 +502,19 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>, { 
     return w;
   };
 
-  const scheduleInputs = (s: Store, weekStart: string) => ({
-    weekStart,
-    settings: s.settings,
-    employees: repo.listEmployees(s.id, true),
-    entries: repo.listEntries(s.id, addDays(weekStart, -7), addDays(weekStart, 12)),
-    availability: repo.listAvailability(s.id, weekStart, addDays(weekStart, 6)),
-    specialDays: repo.listSpecialDays(s.id, weekStart, addDays(weekStart, 6)),
-    revenue: repo.getWeekMeta(s.id, weekStart).revenueForecast,
-  });
+  const scheduleInputs = (s: Store, weekStart: string) => {
+    const meta = repo.getWeekMeta(s.id, weekStart);
+    return {
+      weekStart,
+      settings: s.settings,
+      employees: repo.listEmployees(s.id, true),
+      entries: repo.listEntries(s.id, addDays(weekStart, -7), addDays(weekStart, 12)),
+      availability: repo.listAvailability(s.id, weekStart, addDays(weekStart, 6)),
+      specialDays: repo.listSpecialDays(s.id, weekStart, addDays(weekStart, 6)),
+      revenue: meta.revenueForecast,
+      laborCost: meta.laborCostTarget,
+    };
+  };
 
   /** 使用者自己排、還沒儲存的班（自動排班時當作固定班） */
   const parseDraftShifts = (raw: unknown, storeId: number, weekStart: string): ProposedShift[] => {
@@ -630,11 +634,14 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>, { 
     const b = req.body ?? {};
     const revenue = optNum(b.revenueForecast);
     if (revenue !== null && revenue < 0) throw new HttpError(400, '營業額不可為負數');
+    const laborCost = optNum(b.laborCostTarget);
+    if (laborCost !== null && laborCost < 0) throw new HttpError(400, '人力成本目標不可為負數');
     res.json(
       repo.saveWeekMeta({
         storeId: s.id,
         weekStart: dateParam(req.params.weekStart),
         revenueForecast: revenue,
+        laborCostTarget: laborCost,
         dutyManager: str(b.dutyManager, 60),
         remarks: str(b.remarks, 1000),
       }),

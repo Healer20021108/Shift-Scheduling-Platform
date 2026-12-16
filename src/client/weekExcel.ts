@@ -372,14 +372,18 @@ export function buildWeekSheet(input: WeekExcelInput): Sheet {
   const targetRef = ref(4, start(1));
   const plannedRef = ref(4, start(3));
   const hasRevenue = revenue !== null && revenue > 0;
-  const targetCost = hasRevenue ? (revenue * s.laborPctTarget) / 100 : null;
+  // 手動填的人力成本目標直接寫成數字（和 Labor %、平均時薪一樣是可以改的格子），沒填就用公式
+  const manualCost = input.meta?.laborCostTarget ?? null;
+  const costIsManual = manualCost !== null && manualCost >= 0;
+  const targetCost = costIsManual ? manualCost : hasRevenue ? (revenue * s.laborPctTarget) / 100 : null;
   const targetHours = targetCost !== null && s.avgWage > 0 ? targetCost / s.avgWage : null;
   const planned = sum(labor.values);
 
   label(3, start(0), hoursCol(0), 'Labor %目標：');
   sheet.merge(3, start(1), 3, end(1), s.laborPctTarget / 100, { ...input_, numFmt: '0.0%' });
   label(3, start(2), hoursCol(2), '人力成本$目標：');
-  sheet.merge(3, start(3), 3, hoursCol(3), { f: `IF(${revenueRef}>0,${revenueRef}*${pctRef},"")`, v: targetCost ?? '' }, { h: 'center', numFmt: '"$"#,##0' });
+  if (costIsManual) sheet.merge(3, start(3), 3, end(3), manualCost, { ...input_, numFmt: '"$"#,##0' });
+  else sheet.merge(3, start(3), 3, hoursCol(3), { f: `IF(${revenueRef}>0,${revenueRef}*${pctRef},"")`, v: targetCost ?? '' }, { h: 'center', numFmt: '"$"#,##0' });
   label(3, start(4), hoursCol(4), '平均時薪：');
   sheet.merge(3, start(5), 3, end(5), s.avgWage, { ...input_, numFmt: '#,##0' });
   label(3, start(6), hoursCol(6), '每人平均可上班次:');
@@ -395,7 +399,12 @@ export function buildWeekSheet(input: WeekExcelInput): Sheet {
     numFmt: '+0;-0;0',
   });
   label(4, start(6), hoursCol(6), '目標生產力:');
-  sheet.set(4, TOTAL, { f: `IFERROR(${revenueRef}/${targetRef},"")`, v: hasRevenue && targetHours ? revenue / targetHours : '' }, { ...box, numFmt: '#,##0' });
+  sheet.set(
+    4,
+    TOTAL,
+    { f: `IF(${revenueRef}>0,IFERROR(${revenueRef}/${targetRef},""),"")`, v: hasRevenue && targetHours ? revenue / targetHours : '' },
+    { ...box, numFmt: '#,##0' },
+  );
 
   return sheet;
 }

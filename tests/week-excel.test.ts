@@ -36,7 +36,7 @@ function sample(): WeekExcelInput {
       note(0, { breakNote: 'Emily 14:00 休、Andy 16:30 休', tasks: 'Emily 訂甜甜圈／備品；Kelly 換錢；盤點', keyNote: '早班訂貨、確認備品；早晚班下班前整理備品' }),
     ],
     specialDays: [{ storeId: 1, date: day(3), name: '聖誕夜', from: 14, to: 22, minStaff: 4, note: '' }],
-    meta: { storeId: 1, weekStart: MON, revenueForecast: 185000, dutyManager: 'Emily', remarks: '早中晚班記得使用交接表格' },
+    meta: { storeId: 1, weekStart: MON, revenueForecast: 185000, laborCostTarget: null, dutyManager: 'Emily', remarks: '早中晚班記得使用交接表格' },
     ft: { month: '2026-12', hours: 176, offDays: 9 },
     duties: [0, 1, 2, 3, 4, 5, 6].map(() => ({ early: 'Emily', late: '' })),
   };
@@ -169,18 +169,25 @@ describe('週班表匯出 Excel：版面和店裡的週班表一樣', () => {
   });
 
   it('每個公式先算好的結果和公式本身一致（不重新計算的預覽也看得到正確數字）', () => {
-    let count = 0;
-    for (const [r, cells] of sheet.cells) {
-      for (const [c, cell] of cells) {
-        const v = cell.value;
-        if (v === null || typeof v !== 'object') continue;
-        count++;
-        const got = evaluate(sheet, r, c);
-        if (typeof v.v === 'number') expect(got, `${colName(c)}${r}: ${v.f}`).toBeCloseTo(v.v, 9);
-        else expect(got, `${colName(c)}${r}: ${v.f}`).toBe(v.v);
-      }
-    }
-    expect(count).toBeGreaterThan(50);
+    expect(checkFormulas(sheet)).toBeGreaterThan(50);
+  });
+
+  it('手動填的人力成本目標寫成可以改的格子，目標排班時數等公式照著它算', () => {
+    const base = sample();
+    const manual = buildWeekSheet({ ...base, meta: { ...base.meta!, laborCostTarget: 46986 } });
+    expect(val(manual, 'N3')).toBe(46986);
+    expect(at(manual, 'N3')!.style).toMatchObject({ fill: COLORS.input, borderColor: COLORS.inputBorder, numFmt: '"$"#,##0' });
+    expect(manual.merges).toContain('N3:P3');
+    expect(formula(manual, 'F4')).toBe('IFERROR(N3/V3,"")');
+    expect(Math.round(val(manual, 'F4') as number)).toBe(247);
+    expect(Math.round(val(manual, 'AD4') as number)).toBe(748);
+    expect(val(manual, 'V4')).toBeCloseTo(33.5 - 46986 / 190);
+    checkFormulas(manual);
+    // 沒有營業額也能算目標時數，生產力留白
+    const noRevenue = buildWeekSheet({ ...base, meta: { ...base.meta!, revenueForecast: null, laborCostTarget: 19000 } });
+    expect(val(noRevenue, 'F4')).toBe(100);
+    expect(val(noRevenue, 'AD4')).toBe('');
+    checkFormulas(noRevenue);
   });
 
   it('沒有預估營業額時，目標相關欄位留白', () => {
@@ -191,6 +198,22 @@ describe('週班表匯出 Excel：版面和店裡的週班表一樣', () => {
     expect(val(empty, 'A4')).toBeNull();
   });
 });
+
+/** 每個公式重新算一次，和檔案裡存的數字比較；回傳檢查了幾個公式 */
+function checkFormulas(sheet: Sheet): number {
+  let count = 0;
+  for (const [r, cells] of sheet.cells) {
+    for (const [c, cell] of cells) {
+      const v = cell.value;
+      if (v === null || typeof v !== 'object') continue;
+      count++;
+      const got = evaluate(sheet, r, c);
+      if (typeof v.v === 'number') expect(got, `${colName(c)}${r}: ${v.f}`).toBeCloseTo(v.v, 9);
+      else expect(got, `${colName(c)}${r}: ${v.f}`).toBe(v.v);
+    }
+  }
+  return count;
+}
 
 describe('週班表匯出的小工具', () => {
   it('外店支援人員：「名字（店名）」拆成店名和名字', () => {
