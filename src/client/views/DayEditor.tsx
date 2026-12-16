@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AutoEmployeeStat, AutoIssue, ProposedShift } from '../../shared/autoschedule';
 import { coverage, shortName } from '../../shared/calc';
 import { WEEKDAY_ZH, shortDate, weekdayIndex } from '../../shared/dates';
-import { dayOptions, firstGap, fitShift, projectEntries, shiftHours, type DayAction, type DayOption, type ScheduleContext } from '../../shared/dayEdit';
+import { compareCandidates, coversShift, dayOptions, firstGap, fitShift, projectEntries, shiftHours, type DayAction, type DayOption, type ScheduleContext } from '../../shared/dayEdit';
 import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
 import { PreferenceChip } from '../components/shiftPreference';
 import { Icon, Modal, TimeSelect } from '../components/ui';
@@ -502,16 +502,11 @@ function Candidates({
       const st = stats.get(o.employee.id);
       // 離公平工時還差多少；正職以最低工時為準
       const gap = (st?.fairHours ?? st?.minHours ?? 0) - o.weekHours;
-      return { o, fit, over: shiftHours(fit.start, fit.end, settings) > left + 1e-9, gap };
+      const over = shiftHours(fit.start, fit.end, settings) > left + 1e-9;
+      return { o, fit, over, rank: { id: o.employee.id, covers: coversShift(o.window!, target), over, full: fit.full, gap } };
     })
-    // 排序：點進來的那位 → 不會超過工時上限 → 整個班都可以 → 離公平工時差最多
-    .sort(
-      (a, b) =>
-        Number(b.o.employee.id === focus) - Number(a.o.employee.id === focus) ||
-        Number(a.over) - Number(b.over) ||
-        Number(b.fit.full) - Number(a.fit.full) ||
-        b.gap - a.gap,
-    );
+    // 可以上班的時間完整蓋住要排的班的人排在前面
+    .sort((a, b) => compareCandidates(a.rank, b.rank, focus));
   const unavailable = options.filter((o) => o.status === 'unavailable');
   // 從格子點進來的人這天不能排：直接說原因
   const focusOff = unavailable.find((o) => o.employee.id === focus);

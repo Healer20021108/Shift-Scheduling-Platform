@@ -236,6 +236,38 @@ export function fitShift(
   return { start, end, full: start === wanted.start && end === wanted.end };
 }
 
+/** 可以上班的時間完整蓋住要排的班（時間軸上綠色蓋滿外框） */
+export function coversShift(window: { from: number; to: number }, wanted: { start: number; end: number }): boolean {
+  return window.from <= wanted.start + 1e-9 && window.to >= wanted.end - 1e-9;
+}
+
+/** 候選人排序用的資料 */
+export interface CandidateRank {
+  id: number;
+  /** 可以上班的時間完整蓋住要排的班 */
+  covers: boolean;
+  /** 排了會超過本週最高工時 */
+  over: boolean;
+  /** 建議的班和要排的班完全一樣 */
+  full: boolean;
+  /** 離公平工時還差多少，越多越前面 */
+  gap: number;
+}
+
+/**
+ * 候選人排序：點進來的那位 → 可以上班的時間完整蓋住要排的班 → 不會超過工時上限
+ * → 建議的班就是整個班 → 離公平工時差最多
+ */
+export function compareCandidates(a: CandidateRank, b: CandidateRank, focus: number | null): number {
+  return (
+    Number(b.id === focus) - Number(a.id === focus) ||
+    Number(b.covers) - Number(a.covers) ||
+    Number(a.over) - Number(b.over) ||
+    Number(b.full) - Number(a.full) ||
+    b.gap - a.gap
+  );
+}
+
 /** 單日調整的動作；預覽在前端套用，週班表則直接存檔 */
 export type DayAction =
   | { type: 'time'; employeeId: number; date: string; start: number; end: number }
