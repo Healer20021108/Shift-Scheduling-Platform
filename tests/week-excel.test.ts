@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { businessHoursText, buildWeekSheet, COLORS, guestLabel, weekExcelBytes, type WeekExcelInput } from '../src/client/weekExcel';
+import { businessHoursText, buildWeekSheet, COLORS, excelDate, guestLabel, remarkLines, weekExcelBytes, type WeekExcelInput } from '../src/client/weekExcel';
 import { Sheet, colName, crc32, escapeXml, type CellValue, type Formula } from '../src/client/xlsx';
 import { defaultSettings, type DayNote } from '../src/shared/types';
 import { makeEmployee, makeOff, makeShift } from './helpers';
@@ -53,105 +53,165 @@ const val = (sheet: Sheet, a1: string) => {
 };
 const formula = (sheet: Sheet, a1: string) => (at(sheet, a1)?.value as Formula).f;
 
-/** 找第一欄是 label 的列 */
-const rowOf = (sheet: Sheet, label: string) => [...sheet.cells.entries()].find(([, cells]) => cells.get(1)?.value === label)![0];
+/** 找 B 欄是 label 的列（from 之後的第一列） */
+const rowOf = (sheet: Sheet, label: string, from = 1) =>
+  [...sheet.cells.entries()].sort((a, b) => a[0] - b[0]).find(([r, cells]) => r >= from && cells.get(2)?.value === label)![0];
 
-describe('週班表匯出 Excel：版面和店裡的週班表一樣', () => {
+describe('週班表匯出 Excel：版面和店裡的 WEEKLY 工作表一樣', () => {
   const sheet = buildWeekSheet(sample());
 
-  it('最上面是門市、營業額、人力成本目標，數字都用公式算', () => {
-    expect(sheet.name).toBe('12.14-12.20');
-    expect(val(sheet, 'B1')).toBe('WEEKLY SCHEDULE');
-    expect(val(sheet, 'V1')).toBe('新店裕隆誠');
-    expect(val(sheet, 'AD1')).toBe(185000);
-    expect(at(sheet, 'AD1')!.style.numFmt).toBe('"NT$"#,##0');
-    expect(val(sheet, 'A2')).toBe('12月 FT: off9-176HR');
-    expect(val(sheet, 'A4')).toBe('值班主管：Emily');
-    expect(val(sheet, 'F2')).toBe('一～四 11:00~21:30　五～日 11:00~22:00');
-    expect(val(sheet, 'F3')).toBe(0.18);
-    expect(formula(sheet, 'N3')).toBe('IF(AD1>0,AD1*F3,"")');
-    expect(val(sheet, 'N3')).toBeCloseTo(33300);
-    expect(val(sheet, 'V3')).toBe(190);
-    expect(formula(sheet, 'F4')).toBe('IFERROR(N3/V3,"")');
-    expect(val(sheet, 'F4')).toBeCloseTo(33300 / 190);
+  it('工作表叫 WEEKLY；每天五欄，班長那欄藏起來；第 8～13 列（營業額、來客數、生產力）藏起來', () => {
+    expect(sheet.name).toBe('WEEKLY');
+    expect([...sheet.hiddenCols].map(colName)).toEqual(['F', 'K', 'P', 'U', 'Z', 'AE', 'AJ']);
+    expect([...sheet.hiddenRows]).toEqual([8, 9, 10, 11, 12, 13]);
+    expect(['B8', 'B9', 'B10', 'B11', 'B12', 'B13'].map((a) => val(sheet, a))).toEqual([
+      'Sales 營業額', 'TC 來客數', 'AC 平均客單價', 'Productivity (Per man hours)', 'Productivity $', 'Labor Hours',
+    ]);
+    expect(formula(sheet, 'C10')).toBe('IF(C8>0,IFERROR(C8/C9,""),"")');
+    expect(formula(sheet, 'C13')).toBe(`C${rowOf(sheet, 'Labor Hours', 17)}`);
+    expect(sheet.printArea).toBe('A2:AL35');
+    expect(sheet.zoom).toBe(60);
+    expect(sheet.fontSize).toBe(14);
   });
 
-  it('表頭：星期、日期（含節日）、每天的營業時間', () => {
-    expect(['A5', 'B5', 'F5', 'Z5'].map((a) => val(sheet, a))).toEqual(['Day', 'MON', 'TUE', 'SUN']);
-    expect(['A6', 'B6', 'N6'].map((a) => val(sheet, a))).toEqual(['DATE', '12/14', '12/17 聖誕夜']);
-    expect(['A7', 'B7', 'C7', 'D7', 'E7', 'V7', 'X7', 'Y7'].map((a) => val(sheet, a))).toEqual(['營業時間', 11, '~', 21.5, 10.5, 11, 22, 11]);
-    expect(['A8', 'B8', 'AD8'].map((a) => val(sheet, a))).toEqual(['NAME', 'MON', 'Total']);
-    expect(sheet.merges).toContain('B5:E5');
-    expect(sheet.merges).toContain('Z6:AC6');
+  it('最上面是門市、營業額、人力成本目標，位置和原檔相同，數字都用公式算', () => {
+    expect(val(sheet, 'C2')).toBe('WEEKLY SCHEDULE');
+    expect(val(sheet, 'X2')).toBe('SHOP');
+    expect(val(sheet, 'AB2')).toBe('新店裕隆誠');
+    expect(val(sheet, 'AE2')).toBe('預估週營業額');
+    expect(val(sheet, 'AJ2')).toBe(185000);
+    expect(at(sheet, 'AJ2')!.style.numFmt).toBe('"NT$"#,##0');
+    expect(val(sheet, 'B4')).toBe('12月 FT: off9-176HR');
+    expect(sheet.merges).toContain('B4:B5');
+    expect(val(sheet, 'B6')).toBe('值班主管：Emily');
+    expect(val(sheet, 'C3')).toBe('營業時間');
+    expect(val(sheet, 'M3')).toBe('一～四 11:00~21:30　五～日 11:00~22:00');
+    expect(val(sheet, 'AF4')).toBe('非生產力工時：');
+    expect(val(sheet, 'H5')).toBe(0.18);
+    expect(at(sheet, 'H5')!.style).toMatchObject({ fill: COLORS.input, borderColor: COLORS.inputBorder, left: 'medium' });
+    expect(formula(sheet, 'S5')).toBe('IF(AJ2>0,AJ2*H5,"")');
+    expect(val(sheet, 'S5')).toBeCloseTo(33300);
+    expect(val(sheet, 'AB5')).toBe(190);
+    expect(val(sheet, 'AE5')).toBe('每人平均可上班次:');
+    expect(formula(sheet, 'H6')).toBe('IFERROR(S5/AB5,"")');
+    expect(val(sheet, 'H6')).toBeCloseTo(33300 / 190);
+    // 預估班表時數 = 隱藏的 Labor Hours 列合計（原檔是 =AL13）
+    expect(formula(sheet, 'S6')).toBe('AL13');
+    expect(val(sheet, 'S6')).toBe(33.5);
+    expect(formula(sheet, 'AB6')).toBe('IFERROR(S6-H6,"")');
+    expect(formula(sheet, 'AL6')).toBe('IF(AJ2>0,IFERROR(AJ2/H6,""),"")');
   });
 
-  it('每天四欄：上班、標記、下班、工時；交班綠色、清帳黃色、外派橘色、訓練淺藍', () => {
-    expect(['A9', 'B9', 'C9', 'D9', 'E9'].map((a) => val(sheet, a))).toEqual(['Emily - ( FT )', 10, '交班', 18.5, 8]);
-    expect(formula(sheet, 'E9')).toBe('IF(D9-B9>4.5,D9-B9-0.5,D9-B9)');
-    expect(at(sheet, 'C9')!.style.fill).toBe(COLORS.handover);
-    expect(at(sheet, 'B9')!.style.fill).toBeUndefined();
-    expect(['J9', 'K9', 'L9', 'M9'].map((a) => val(sheet, a))).toEqual([10, '新光', 17, 6.5]);
-    expect(['J9', 'K9', 'L9'].map((a) => at(sheet, a)!.style.fill)).toEqual([COLORS.orange, COLORS.orange, COLORS.orange]);
-    expect(at(sheet, 'K9')!.style.bold).toBe(true);
+  it('表頭：星期、真的日期（節日寫在格式裡）、營業時間照原檔公式算', () => {
+    expect(['B7', 'C7', 'H7', 'AG7'].map((a) => val(sheet, a))).toEqual(['Day', 'MON', 'TUE', 'SUN']);
+    expect(['B14', 'C14', 'AG14'].map((a) => val(sheet, a))).toEqual(['DATE', excelDate(MON), excelDate(day(6))]);
+    expect(at(sheet, 'C14')!.style.numFmt).toBe('m/d');
+    expect(at(sheet, 'R14')!.style.numFmt).toBe('m/d" 聖誕夜"');
+    expect(['B15', 'C15', 'D15', 'E15', 'G15', 'AB15', 'AD15', 'AF15'].map((a) => val(sheet, a))).toEqual(['營業時間', 11, '~', 21.5, 10, 11, 22, 10.5]);
+    expect(formula(sheet, 'F15')).toBe('E15-C15');
+    expect(formula(sheet, 'G15')).toBe('IF(F15=0,"",IF(F15>=11.5,F15-1,IF(F15>=5.5,F15-0.5,F15)))');
+    expect(['B16', 'C16', 'AL16'].map((a) => val(sheet, a))).toEqual(['NAME', 'MON', 'Total']);
+    expect(sheet.merges).toContain('C7:G7');
+    expect(sheet.merges).toContain('AG14:AK14');
+  });
+
+  it('每天五欄：上班、標記、下班、班長（隱藏）、工時；交班綠色、清帳黃色、外派橘色、訓練淺藍', () => {
+    expect(['B17', 'C17', 'D17', 'E17', 'F17', 'G17'].map((a) => val(sheet, a))).toEqual(['Emily - ( FT )', 10, '交班', 18.5, 8.5, 8]);
+    expect(formula(sheet, 'F17')).toBe('E17-C17');
+    expect(formula(sheet, 'G17')).toBe('IF(F17>4.5,F17-0.5,F17)');
+    expect(at(sheet, 'D17')!.style.fill).toBe(COLORS.handover);
+    expect(at(sheet, 'C17')!.style.fill).toBeUndefined();
+    expect(['M17', 'N17', 'O17', 'Q17'].map((a) => val(sheet, a))).toEqual([10, '新光', 17, 6.5]);
+    expect(['M17', 'N17', 'O17'].map((a) => at(sheet, a)!.style.fill)).toEqual([COLORS.orange, COLORS.orange, COLORS.orange]);
+    expect(at(sheet, 'N17')!.style.bold).toBe(true);
     // 自訂休息 1 小時
-    expect(['S9', 'U9'].map((a) => val(sheet, a))).toEqual(['交班/清帳', 7.5]);
-    expect(formula(sheet, 'U9')).toBe('MAX(0,T9-R9-1)');
-    expect(at(sheet, 'S9')!.style.fill).toBe(COLORS.cash);
-    expect(formula(sheet, 'AD9')).toBe('SUM(E9,I9,M9,Q9,U9,Y9,AC9)');
-    expect(val(sheet, 'AD9')).toBe(22);
+    expect(['X17', 'AA17'].map((a) => val(sheet, a))).toEqual(['交班/清帳', 7.5]);
+    expect(formula(sheet, 'AA17')).toBe('MAX(0,Z17-1)');
+    expect(at(sheet, 'X17')!.style.fill).toBe(COLORS.cash);
+    expect(formula(sheet, 'AL17')).toBe('SUM(G17,L17,Q17,V17,AA17,AF17,AK17)');
+    expect(val(sheet, 'AL17')).toBe(22);
     // 別週的班沒有算進來
-    expect(val(sheet, 'AC9')).toBeNull();
+    expect(val(sheet, 'AG17')).toBeNull();
   });
 
   it('夥伴畫休紅字 OFF、門市排休黑字 OFF、請假顯示備註', () => {
-    expect(val(sheet, 'A10')).toBe('凱莉');
-    expect(val(sheet, 'C10')).toBe('OFF');
-    expect(at(sheet, 'C10')!.style.color).toBe(COLORS.red);
-    expect(val(sheet, 'G10')).toBe('OFF');
-    expect(at(sheet, 'G10')!.style.color).toBeUndefined();
-    expect(val(sheet, 'AA10')).toBe('請假 喪假');
-    expect(['N10', 'O10', 'Q10'].map((a) => val(sheet, a))).toEqual([12, '訓練', 4]);
-    expect(at(sheet, 'N10')!.style.fill).toBe(COLORS.training);
+    expect(val(sheet, 'B18')).toBe('凱莉');
+    expect(val(sheet, 'D18')).toBe('OFF');
+    expect(at(sheet, 'D18')!.style.color).toBe(COLORS.red);
+    expect(val(sheet, 'I18')).toBe('OFF');
+    expect(at(sheet, 'I18')!.style.color).toBeUndefined();
+    expect(val(sheet, 'AH18')).toBe('請假 喪假');
+    expect(['R18', 'S18', 'V18'].map((a) => val(sheet, a))).toEqual([12, '訓練', 4]);
+    expect(at(sheet, 'R18')!.style.fill).toBe(COLORS.training);
   });
 
-  it('外店支援：店名放在第一欄，人名放中間；至少留三列支援', () => {
-    expect(['A11', 'V11', 'W11', 'X11', 'Y11'].map((a) => val(sheet, a))).toEqual(['南港店支援', 12.5, 'Andy', 20.5, 7.5]);
-    expect(at(sheet, 'W11')!.style.fill).toBe(COLORS.orange);
-    expect(['A12', 'A13'].map((a) => val(sheet, a))).toEqual(['支援', '支援']);
-    expect(val(sheet, 'AD12')).toBe(0);
-    expect(at(sheet, 'AD12')!.style.numFmt).toBe('0.0;-0.0;;@');
+  it('外店支援：店名放在標題欄，人名放中間；至少留三列支援', () => {
+    expect(['B19', 'AB19', 'AC19', 'AD19', 'AF19'].map((a) => val(sheet, a))).toEqual(['南港店支援', 12.5, 'Andy', 20.5, 7.5]);
+    expect(at(sheet, 'AC19')!.style.fill).toBe(COLORS.guest);
+    expect(['B20', 'B21'].map((a) => val(sheet, a))).toEqual(['支援', '支援']);
+    expect(val(sheet, 'AL20')).toBe(0);
+    expect(at(sheet, 'AL20')!.style.numFmt).toBe('0.0;-0.0;;@');
   });
 
   it('每日統計：人數、工時、支援、教育訓練、實際生產時數', () => {
-    const r = rowOf(sheet, 'Manpower');
-    expect(r).toBe(14);
-    expect(formula(sheet, 'B14')).toBe('COUNT(E9:E13)');
+    expect(rowOf(sheet, 'Manpower')).toBe(22);
+    expect(formula(sheet, 'C22')).toBe('COUNTA(C17:C21)');
     const row = (label: string) => {
-      const n = rowOf(sheet, label);
-      return [0, 1, 2, 3, 4, 5, 6].map((d) => val(sheet, `${colName(2 + d * 4)}${n}`)).concat(val(sheet, `AD${n}`));
+      const n = rowOf(sheet, label, 17);
+      return [0, 1, 2, 3, 4, 5, 6].map((d) => val(sheet, `${colName(3 + d * 5)}${n}`)).concat(val(sheet, `AL${n}`));
     };
     expect(row('Manpower')).toEqual([1, 0, 1, 1, 1, 1, 0, 5]);
     expect(row('Labor Hours')).toEqual([8, 0, 6.5, 4, 7.5, 7.5, 0, 33.5]);
     expect(row('支援時數')).toEqual([0, 0, 0, 0, 0, 7.5, 0, 7.5]);
     expect(row('教育訓練時數')).toEqual([0, 0, 0, 4, 0, 0, 0, 4]);
     expect(row('實際生產時數')).toEqual([8, 0, 6.5, 0, 7.5, 0, 0, 22]);
-    expect(formula(sheet, `N${rowOf(sheet, '教育訓練時數')}`)).toBe('SUM(Q10)');
-    // 預估班表時數 = Labor Hours 合計
-    expect(formula(sheet, 'N4')).toBe(`AD${rowOf(sheet, 'Labor Hours')}`);
-    expect(val(sheet, 'N4')).toBe(33.5);
+    expect(formula(sheet, `R${rowOf(sheet, '教育訓練時數')}`)).toBe('SUM(V18)');
+    expect(formula(sheet, 'C23')).toBe('SUM(G17:G21)');
   });
 
-  it('值班、休息說明、工作分配（一項一列）、重點事項、備註', () => {
-    expect(val(sheet, `B${rowOf(sheet, '值班人員')}`)).toBe('早 Emily');
-    expect(val(sheet, `B${rowOf(sheet, '休息說明')}`)).toBe('Emily 14:00 休\nAndy 16:30 休');
+  it('值班、休息說明（兩列高）、工作分配（一項一列）、重點事項、備註（第一行紅色大字）', () => {
+    expect(val(sheet, `C${rowOf(sheet, '值班人員')}`)).toBe('早 Emily');
+    const brk = rowOf(sheet, '休息說明');
+    expect(val(sheet, `C${brk}`)).toBe('Emily 14:00 休\nAndy 16:30 休');
+    expect(sheet.merges).toContain(`B${brk}:B${brk + 1}`);
+    expect(sheet.merges).toContain(`C${brk}:G${brk + 1}`);
     const task = rowOf(sheet, '每日工作分配');
-    expect([0, 1, 2].map((i) => val(sheet, `B${task + i}`))).toEqual(['Emily 訂甜甜圈／備品', 'Kelly 換錢', '盤點']);
-    expect(sheet.merges).toContain(`A${task}:A${task + 2}`);
+    expect(task).toBe(brk + 2);
+    expect([0, 1, 2].map((i) => val(sheet, `C${task + i}`))).toEqual(['Emily 訂甜甜圈／備品', 'Kelly 換錢', '盤點']);
+    expect(sheet.merges).toContain(`B${task}:B${task + 2}`);
     const key = rowOf(sheet, '重點事項');
     expect(key).toBe(task + 3);
-    expect(val(sheet, `B${key}`)).toBe('早班訂貨、確認備品\n早晚班下班前整理備品');
-    expect(val(sheet, `B${key + 1}`)).toBe('早中晚班記得使用交接表格');
-    expect(at(sheet, `B${key + 1}`)!.style.color).toBe(COLORS.red);
+    expect(val(sheet, `C${key}`)).toBe('早班訂貨、確認備品\n早晚班下班前整理備品');
+    expect(at(sheet, `C${key}`)!.style).toMatchObject({ fill: COLORS.orange, bold: true, size: 16 });
+    expect(val(sheet, `B${key + 1}`)).toBe('備註：');
+    expect(val(sheet, `C${key + 1}`)).toBe('早中晚班記得使用交接表格');
+    expect(at(sheet, `C${key + 1}`)!.style).toMatchObject({ color: COLORS.red, size: 18, fill: COLORS.remarks });
+    expect(sheet.merges).toContain(`C${key + 1}:AK${key + 1}`);
+    // 第二行留著，圖例「班表修正」在這一列
+    expect(val(sheet, `C${key + 2}`)).toBeNull();
+    expect(at(sheet, `C${key + 2}`)!.style.fill).toBe(COLORS.remarks);
+  });
+
+  it('圖例放在 AL 欄，和原檔一樣', () => {
+    const brk = rowOf(sheet, '休息說明');
+    const legend = (r: number) => [val(sheet, `AL${r}`), at(sheet, `AL${r}`)!.style.color ?? at(sheet, `AL${r}`)!.style.fill ?? null];
+    expect(legend(brk)).toEqual(['夥伴畫休', COLORS.red]);
+    expect(legend(brk + 1)).toEqual(['門市排休', null]);
+    expect(legend(brk + 2)).toEqual(['工作分配', null]);
+    expect(legend(34)).toEqual(['新進教育訓練(多出人力)', COLORS.training]);
+    expect(legend(35)).toEqual(['班表修正', COLORS.fix]);
+  });
+
+  it('右邊有班表異動表（不印出來），姓名跟著 B 欄', () => {
+    expect(val(sheet, 'AQ14')).toBe('班表異動');
+    expect(sheet.merges).toContain('AQ14:AX14');
+    expect(['AR16', 'AS16', 'AT16', 'AU16'].map((a) => val(sheet, a))).toEqual(['原時段', '更改後夥伴', '更改後', '原因']);
+    expect(formula(sheet, 'AQ15')).toBe('B15');
+    expect(val(sheet, 'AQ15')).toBe('營業時間');
+    expect(formula(sheet, 'AQ17')).toBe('B17');
+    expect(val(sheet, 'AQ17')).toBe('Emily - ( FT )');
+    expect(val(sheet, 'AQ22')).toBe('特殊');
+    expect(sheet.merges).toContain('AU17:AX17');
   });
 
   it('合併儲存格不重疊（重疊時 Excel 會要求修復檔案）', () => {
@@ -169,33 +229,44 @@ describe('週班表匯出 Excel：版面和店裡的週班表一樣', () => {
   });
 
   it('每個公式先算好的結果和公式本身一致（不重新計算的預覽也看得到正確數字）', () => {
-    expect(checkFormulas(sheet)).toBeGreaterThan(50);
+    expect(checkFormulas(sheet)).toBeGreaterThan(100);
   });
 
   it('手動填的人力成本目標寫成可以改的格子，目標排班時數等公式照著它算', () => {
     const base = sample();
     const manual = buildWeekSheet({ ...base, meta: { ...base.meta!, laborCostTarget: 46986 } });
-    expect(val(manual, 'N3')).toBe(46986);
-    expect(at(manual, 'N3')!.style).toMatchObject({ fill: COLORS.input, borderColor: COLORS.inputBorder, numFmt: '"$"#,##0' });
-    expect(manual.merges).toContain('N3:P3');
-    expect(formula(manual, 'F4')).toBe('IFERROR(N3/V3,"")');
-    expect(Math.round(val(manual, 'F4') as number)).toBe(247);
-    expect(Math.round(val(manual, 'AD4') as number)).toBe(748);
-    expect(val(manual, 'V4')).toBeCloseTo(33.5 - 46986 / 190);
+    expect(val(manual, 'S5')).toBe(46986);
+    expect(at(manual, 'S5')!.style).toMatchObject({ fill: COLORS.input, borderColor: COLORS.inputBorder, numFmt: '"$"#,##0' });
+    expect(manual.merges).toContain('S5:U5');
+    expect(formula(manual, 'H6')).toBe('IFERROR(S5/AB5,"")');
+    expect(Math.round(val(manual, 'H6') as number)).toBe(247);
+    expect(Math.round(val(manual, 'AL6') as number)).toBe(748);
+    expect(val(manual, 'AB6')).toBeCloseTo(33.5 - 46986 / 190);
     checkFormulas(manual);
     // 沒有營業額也能算目標時數，生產力留白
     const noRevenue = buildWeekSheet({ ...base, meta: { ...base.meta!, revenueForecast: null, laborCostTarget: 19000 } });
-    expect(val(noRevenue, 'F4')).toBe(100);
-    expect(val(noRevenue, 'AD4')).toBe('');
+    expect(val(noRevenue, 'H6')).toBe(100);
+    expect(val(noRevenue, 'AL6')).toBe('');
     checkFormulas(noRevenue);
   });
 
   it('沒有預估營業額時，目標相關欄位留白', () => {
     const empty = buildWeekSheet({ ...sample(), meta: null, entries: [] });
-    expect(val(empty, 'AD1')).toBeNull();
-    for (const a of ['N3', 'F4', 'V4', 'AD4']) expect(val(empty, a), a).toBe('');
-    expect(val(empty, 'N4')).toBe(0);
-    expect(val(empty, 'A4')).toBeNull();
+    expect(val(empty, 'AJ2')).toBeNull();
+    for (const a of ['S5', 'H6', 'AB6', 'AL6']) expect(val(empty, a), a).toBe('');
+    expect(val(empty, 'S6')).toBe(0);
+    expect(val(empty, 'B6')).toBeNull();
+    // 沒有備註也留兩列
+    expect(val(empty, `B${rowOf(empty, '重點事項') + 1}`)).toBe('備註：');
+    checkFormulas(empty);
+  });
+
+  it('公休的日子：營業時間寫公休，工時留白', () => {
+    const base = sample();
+    const settings = { ...base.settings, businessHours: base.settings.businessHours.map((h, d) => (d === 0 ? { ...h, closed: true } : h)) };
+    const closed = buildWeekSheet({ ...base, settings });
+    expect(['C15', 'D15', 'E15', 'F15', 'G15'].map((a) => val(closed, a))).toEqual([null, '公休', null, 0, '']);
+    checkFormulas(closed);
   });
 });
 
@@ -229,6 +300,22 @@ describe('週班表匯出的小工具', () => {
     expect(businessHoursText([{ ...open, closed: true }, ...Array(6).fill(open)])).toBe('一 公休　二～日 10:00~21:30');
   });
 
+  it('備註分兩行：有換行照換行，只有一行就把第一句放第一行', () => {
+    expect(remarkLines('早中晚班記得使用交接表格，確認該班要完成的事項。上班超過 4.5 小時（含）記得休息半小時。二、四、日信差袋記得繳回。')).toEqual([
+      '早中晚班記得使用交接表格，確認該班要完成的事項。',
+      '上班超過 4.5 小時（含）記得休息半小時。二、四、日信差袋記得繳回。',
+    ]);
+    expect(remarkLines('第一行\n第二行\n\n第三行')).toEqual(['第一行', '第二行', '第三行']);
+    expect(remarkLines('記得繳回信差袋！')).toEqual(['記得繳回信差袋！']);
+    expect(remarkLines('沒有句號')).toEqual(['沒有句號']);
+    expect(remarkLines('  ')).toEqual([]);
+  });
+
+  it('Excel 日期序號', () => {
+    expect(excelDate('2026-12-14')).toBe(46370);
+    expect(excelDate('1900-03-01')).toBe(61);
+  });
+
   it('XML 特殊字元與控制字元', () => {
     expect(escapeXml('A&B <c> "d"\u0001\n')).toBe('A&amp;B &lt;c&gt; &quot;d&quot;\n');
   });
@@ -248,16 +335,23 @@ describe('.xlsx 檔案', () => {
       'xl/styles.xml',
     ]);
     const text = (name: string) => new TextDecoder().decode(files.get(name));
-    expect(text('xl/workbook.xml')).toContain('<sheet name="12.14-12.20" sheetId="1" r:id="rId1"/>');
+    const workbook = text('xl/workbook.xml');
+    expect(workbook).toContain('<sheet name="WEEKLY" sheetId="1" r:id="rId1"/>');
+    expect(workbook).toContain(`<definedName name="_xlnm.Print_Area" localSheetId="0">'WEEKLY'!$A$2:$AL$35</definedName>`);
     const xml = text('xl/worksheets/sheet1.xml');
-    expect(xml).toContain('<c r="C9" s="');
+    expect(xml).toContain('<c r="D17" s="');
     expect(xml).toContain('t="inlineStr"><is><t xml:space="preserve">交班</t></is></c>');
-    expect(xml).toContain('<f>IF(D9-B9&gt;4.5,D9-B9-0.5,D9-B9)</f><v>8</v>');
-    expect(xml).toContain('<mergeCell ref="B5:E5"/>');
+    expect(xml).toContain('<f>IF(F17&gt;4.5,F17-0.5,F17)</f><v>8</v>');
+    expect(xml).toContain('<mergeCell ref="C7:G7"/>');
+    expect(xml).toContain('<col min="6" max="6" width="5.5" customWidth="1" hidden="1"/>');
+    expect(xml).toContain('<row r="8" ht="21" customHeight="1" hidden="1">');
+    expect(xml).toContain('zoomScale="60"');
     expect(xml).toContain('orientation="landscape" fitToWidth="1" fitToHeight="1"');
     const styles = text('xl/styles.xml');
     expect(styles).toContain(`<fgColor rgb="FF${COLORS.handover}"/>`);
     expect(styles).toContain('formatCode="&quot;NT$&quot;#,##0"');
+    expect(styles).toContain('<sz val="14"/>');
+    expect(styles).toContain('<left style="double">');
     // 每個 XML 都能解析
     for (const [name] of files) expect(text(name).startsWith('<?xml'), name).toBe(true);
   });
@@ -295,7 +389,7 @@ function unzip(bytes: Uint8Array): Map<string, Uint8Array> {
   return out;
 }
 
-// ---- 迷你公式計算：只支援班表用到的 SUM、COUNT、IF、IFERROR、MAX 和四則運算 ----
+// ---- 迷你公式計算：只支援班表用到的 SUM、COUNT、COUNTA、IF、IFERROR、MAX 和四則運算 ----
 
 type Val = number | string | null | { error: string };
 const isErr = (v: unknown): v is { error: string } => typeof v === 'object' && v !== null && 'error' in v;
@@ -461,6 +555,8 @@ class Parser {
         }
         case 'COUNT':
           return flat().filter((x) => typeof x === 'number').length;
+        case 'COUNTA':
+          return flat().filter((x) => x !== null).length;
         case 'MAX': {
           const nums = flat().filter((x): x is number => typeof x === 'number');
           return nums.length ? Math.max(...nums) : 0;
