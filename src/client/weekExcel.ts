@@ -1,10 +1,11 @@
-// 週班表匯出成 Excel：版面照店裡原本的 WEEKLY SCHEDULE。
-// 每天四欄（上班、標記、下班、工時），工時、合計和人力指標都是公式，在 Excel 裡改時間會自動重算。
+// 週班表匯出成 Excel：版面照店裡原本的 WEEKLY 工作表，欄位位置、隱藏欄列和公式都和原檔一樣。
+// A 欄留給店裡手寫，B 欄是標題；每天五欄（上班、標記、下班、班長〔隱藏〕、工時），週一 C～G、週日 AG～AK，AL 是合計。
+// 工時、合計和人力指標都是公式，在 Excel 裡改時間會自動重算。
 import { entryHours, isWorking, shortName } from '../shared/calc';
-import { WEEKDAY_EN, WEEKDAY_ZH, shortDate, weekDates } from '../shared/dates';
+import { WEEKDAY_EN, WEEKDAY_ZH, weekDates } from '../shared/dates';
 import { formatTime } from '../shared/time';
 import type { BusinessHours, DayNote, Employee, Entry, SpecialDay, StoreSettings, WeekMeta } from '../shared/types';
-import { Sheet, ref, workbookBytes, type CellStyle, type CellValue } from './xlsx';
+import { Sheet, colName, ref, workbookBytes, type CellStyle, type CellValue } from './xlsx';
 
 export interface WeekExcelInput {
   storeName: string;
@@ -26,40 +27,58 @@ export interface WeekExcelInput {
 /** 與店裡 Excel 相同的顏色 */
 export const COLORS = {
   name: 'FFFF99',
+  /** 營業時間標題、到外店支援、重點事項 */
   orange: 'FFC000',
+  /** 外店來支援的人 */
+  guest: 'FFCC00',
   handover: 'A9D08E',
   cash: 'FFFF00',
-  training: 'BDD7EE',
-  supportRow: 'FCE4D6',
+  /** 新進教育訓練（多出人力） */
+  training: 'DEEBF7',
+  supportRow: 'FBE4D5',
   yellow: 'FFFF00',
-  duty: 'F4B084',
+  duty: 'F4B183',
   breakRow: 'B4C6E7',
   taskRow: 'A9D08E',
   remarks: 'FFE699',
   ftBox: 'FF99FF',
+  /** 班表修正 */
+  fix: 'FF99FF',
   input: 'FFFF99',
-  inputBorder: 'C00000',
-  revenue: 'D8E4BC',
+  inputBorder: 'FF0000',
+  revenue: 'D7E4BD',
+  changeLog: 'FFCCFF',
   red: 'FF0000',
+  white: 'FFFFFF',
 } as const;
 
 const T = 'thin' as const;
-const LABEL = 1;
-const start = (d: number) => 2 + d * 4;
-const mid = (d: number) => 3 + d * 4;
-const end = (d: number) => 4 + d * 4;
-const hoursCol = (d: number) => 5 + d * 4;
-const TOTAL = 30;
-const LEGEND = 31;
+const NUM = 1;
+const LABEL = 2;
+const start = (d: number) => 3 + d * 5;
+const mid = (d: number) => 4 + d * 5;
+const end = (d: number) => 5 + d * 5;
+/** 班長（下班 − 上班），原檔把這欄藏起來 */
+const spanCol = (d: number) => 6 + d * 5;
+const hoursCol = (d: number) => 7 + d * 5;
+const TOTAL = 38; // AL
+/** 右邊列印範圍外的「班表異動」表：AQ 姓名、AR 原時段、AS 更改後夥伴、AT 更改後、AU～AX 原因 */
+const LOG = 43;
+const LOG_REASON = 47;
+const LOG_END = 50;
 const DAYS = [0, 1, 2, 3, 4, 5, 6];
 /** 支援人員至少留三列，跟原本的表一樣可以手寫補上 */
 const MIN_SUPPORT_ROWS = 3;
-const LINE = 16;
+const FONT_SIZE = 14;
+
+/** 上面幾列的位置和原檔相同，第 8～13 列是隱藏的營業額、來客數、生產力 */
+const ROW = { title: 2, hours: 3, ft: 4, pct: 5, target: 6, day: 7, sales: 8, tc: 9, ac: 10, prodTc: 11, prodSales: 12, labor: 13, date: 14, bh: 15, name: 16, first: 17 };
 
 const box: CellStyle = { left: T, right: T, top: T, bottom: T, h: 'center' };
 const HOURS_FMT = '0.0';
 /** 0 不顯示：空白的支援列合計留白 */
 const HOURS_OR_BLANK = '0.0;-0.0;;@';
+const MONEY_FMT = '"NT$"#,##0';
 
 /** 'Andy（南港店）' → 南港店支援 / Andy */
 export function guestLabel(guestName: string): { label: string; name: string } {
@@ -81,6 +100,26 @@ export function businessHoursText(hours: BusinessHours[]): string {
   return groups
     .map((g) => `${g.from === g.to ? WEEKDAY_ZH[g.from] : `${WEEKDAY_ZH[g.from]}～${WEEKDAY_ZH[g.to]}`} ${g.text}`)
     .join('　');
+}
+
+/** Excel 的日期序號，例如 2026-12-14 → 46370 */
+export function excelDate(iso: string): number {
+  const [y, m, d] = iso.split('-').map(Number);
+  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86_400_000);
+}
+
+/**
+ * 備註分兩行，和原檔一樣第一行紅色大字：有換行就照換行分，
+ * 只有一行時把第一句（到第一個「。」或「！」）放第一行。
+ */
+export function remarkLines(remarks: string): string[] {
+  const lines = remarks
+    .split('\n')
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (lines.length !== 1) return lines;
+  const m = lines[0].match(/^(.+?[。！!])\s*(\S.*)$/);
+  return m ? [m[1], m[2]] : lines;
 }
 
 const lines = (s: string | undefined, seps: RegExp) =>
@@ -111,79 +150,108 @@ export function buildWeekSheet(input: WeekExcelInput): Sheet {
   const dates = weekDates(input.weekStart);
   const inWeek = new Set(dates);
   const entries = input.entries.filter((e) => inWeek.has(e.date));
-  const dot = (d: string) => shortDate(d).replace('/', '.');
-  const sheet = new Sheet(`${dot(dates[0])}-${dot(dates[6])}`);
+  const sheet = new Sheet('WEEKLY');
+  sheet.fontSize = FONT_SIZE;
+  // 原檔的基本字型是 10 號，欄寬以它為單位
+  sheet.baseFontSize = 10;
+  sheet.zoom = 60;
 
-  sheet.width(LABEL, 20);
+  sheet.width(NUM, 4.25);
+  sheet.width(LABEL, 31.75);
   for (const d of DAYS) {
-    sheet.width(start(d), 5.5);
-    sheet.width(mid(d), 9.5);
-    sheet.width(end(d), 5.5);
-    sheet.width(hoursCol(d), 5);
+    sheet.width(start(d), 7.25);
+    sheet.width(mid(d), 12.25);
+    sheet.width(end(d), 7.25);
+    sheet.width(spanCol(d), 5.5);
+    sheet.hideCol(spanCol(d));
+    sheet.width(hoursCol(d), 6.75);
   }
-  sheet.width(TOTAL, 12);
-  sheet.width(LEGEND, 16);
+  sheet.width(TOTAL, 23.75);
+  for (let c = TOTAL + 1; c < LOG; c++) sheet.width(c, 8.5);
+  [14.12, 12, 14, 14.12].forEach((w, i) => sheet.width(LOG + i, w));
+  for (let c = LOG_REASON; c <= LOG_END; c++) sheet.width(c, 8.5);
+  sheet.height(1, 19.5);
 
-  // ---- 表頭：星期、日期、營業時間 ----
-  const headRow = (row: number, label: string, cell: (d: number) => CellValue, total: CellValue = null, style: CellStyle = {}) => {
-    sheet.set(row, LABEL, label, { ...box, ...style });
-    for (const d of DAYS) sheet.merge(row, start(d), row, hoursCol(d), cell(d), box);
-    sheet.set(row, TOTAL, total, box);
-    sheet.height(row, 18);
+  /** 一天佔的五格合併成一格 */
+  const dayCell = (r: number, d: number, value: CellValue, style: CellStyle, toRow = r) => sheet.merge(r, start(d), toRow, hoursCol(d), value, style);
+  /** 表格外框：B 欄左邊、AL 欄右邊是雙線 */
+  const labelCell = (r: number, value: CellValue, style: CellStyle = {}) => sheet.set(r, LABEL, value, { ...box, left: 'double', ...style });
+  const totalCell = (r: number, value: CellValue, style: CellStyle = {}) => sheet.set(r, TOTAL, value, { ...box, right: 'double', ...style });
+
+  // ---- 表頭：星期、隱藏的營業額列、日期、營業時間 ----
+  const dayRow = (r: number, label: string, cell: (d: number) => CellValue, style: CellStyle = {}, total: CellValue = null) => {
+    labelCell(r, label, { bold: true, ...style });
+    for (const d of DAYS) dayCell(r, d, cell(d), { ...box, ...style });
+    totalCell(r, total, style);
+    sheet.height(r, 21);
   };
-  const specialOf = new Map(input.specialDays.map((sp) => [sp.date, sp]));
-  headRow(5, 'Day', (d) => WEEKDAY_EN[d], null, { top: 'medium' });
-  for (let c = start(0); c <= TOTAL; c++) sheet.get(5, c)!.style.top = 'medium';
-  headRow(6, 'DATE', (d) => [shortDate(dates[d]), specialOf.get(dates[d])?.name].filter(Boolean).join(' '));
+  dayRow(ROW.day, 'Day', (d) => WEEKDAY_EN[d], { top: 'double', bottom: 'double', bold: true });
 
-  const bhRow = 7;
-  sheet.set(bhRow, LABEL, '營業時間', { ...box, fill: COLORS.orange });
+  const specialOf = new Map(input.specialDays.map((sp) => [sp.date, sp]));
+  dayRow(ROW.date, 'DATE', (d) => excelDate(dates[d]), { top: 'double', bottom: 'double' });
   for (const d of DAYS) {
-    const bh = s.businessHours[d];
-    const open = bh && !bh.closed && bh.close > bh.open;
-    sheet.set(bhRow, start(d), open ? bh.open : null, { left: T, top: T, bottom: T, h: 'center' });
-    sheet.set(bhRow, mid(d), open ? '~' : '公休', { top: T, bottom: T, h: 'center' });
-    sheet.set(bhRow, end(d), open ? bh.close : null, { top: T, bottom: T, h: 'center' });
-    sheet.set(bhRow, hoursCol(d), open ? bh.close - bh.open : null, { ...box, numFmt: HOURS_FMT });
+    // 日期是真的日期（格式 m/d），節日名稱寫在格式裡
+    const name = specialOf.get(dates[d])?.name.replace(/["\\]/g, '').trim();
+    sheet.get(ROW.date, start(d))!.style.numFmt = name ? `m/d" ${name}"` : 'm/d';
   }
-  sheet.set(bhRow, TOTAL, null, box);
-  sheet.height(bhRow, 18);
-  headRow(8, 'NAME', (d) => WEEKDAY_EN[d], 'Total');
+  sheet.height(ROW.date, 26.25);
+
+  const bh = ROW.bh;
+  labelCell(bh, '營業時間', { fill: COLORS.orange });
+  for (const d of DAYS) {
+    const h = s.businessHours[d];
+    const open = h && !h.closed && h.close > h.open;
+    const span = open ? h.close - h.open : 0;
+    sheet.set(bh, start(d), open ? h.open : null, { left: T, top: T, bottom: T, h: 'center' });
+    sheet.set(bh, mid(d), open ? '~' : '公休', { top: T, bottom: T, h: 'center' });
+    sheet.set(bh, end(d), open ? h.close : null, { right: T, top: T, bottom: T, h: 'center' });
+    const sp = ref(bh, spanCol(d));
+    sheet.set(bh, spanCol(d), { f: `${ref(bh, end(d))}-${ref(bh, start(d))}`, v: span }, { ...box, color: COLORS.white, numFmt: HOURS_FMT });
+    // 原檔營業時間這列的公式：滿 11.5 小時扣 1 小時、滿 5.5 小時扣半小時
+    const bhHours = span === 0 ? '' : span >= 11.5 ? span - 1 : span >= 5.5 ? span - 0.5 : span;
+    sheet.set(bh, hoursCol(d), { f: `IF(${sp}=0,"",IF(${sp}>=11.5,${sp}-1,IF(${sp}>=5.5,${sp}-0.5,${sp})))`, v: bhHours }, { ...box, numFmt: HOURS_FMT });
+  }
+  totalCell(bh, null);
+  sheet.height(bh, 25.15);
+  dayRow(ROW.name, 'NAME', (d) => WEEKDAY_EN[d], { top: 'double', bold: true }, 'Total');
+  sheet.get(ROW.name, TOTAL)!.style.bold = false;
+  sheet.height(ROW.name, 25.9);
 
   // ---- 每個人一列 ----
-  const firstPerson = 9;
+  const firstPerson = ROW.first;
   let row = firstPerson;
   /** 每天有上班的格子：哪一列、工時、是不是教育訓練或外店支援 */
   const hoursByDay: { row: number; hours: number; training: boolean; guest: boolean }[][] = DAYS.map(() => []);
 
   const personRow = (label: string, entryOf: (date: string) => Entry | undefined, guestName: string | null) => {
-    sheet.set(row, LABEL, label, { ...box, fill: COLORS.name });
+    labelCell(row, label, { fill: COLORS.name });
     const refs: string[] = [];
     let total = 0;
     for (const d of DAYS) {
       const e = entryOf(dates[d]);
-      const cells: [CellValue, CellValue, CellValue, CellValue] = [null, null, null, null];
+      const cells: [CellValue, CellValue, CellValue, CellValue, CellValue] = [null, null, null, null, null];
       let fill: string | undefined;
       let midFill: string | undefined;
       let midColor: string | undefined;
       let midBold = false;
       if (e && isWorking(e)) {
         const h = entryHours(e, s);
-        const span = `${ref(row, end(d))}-${ref(row, start(d))}`;
+        const sp = ref(row, spanCol(d));
         const f =
           e.breakHours === null
             ? s.breakLength > 0
-              ? `IF(${span}>${s.breakThreshold},${span}-${s.breakLength},${span})`
-              : span
+              ? `IF(${sp}>${s.breakThreshold},${sp}-${s.breakLength},${sp})`
+              : sp
             : e.breakHours > 0
-              ? `MAX(0,${span}-${e.breakHours})`
-              : span;
+              ? `MAX(0,${sp}-${e.breakHours})`
+              : sp;
         cells[0] = e.start;
         cells[2] = e.end;
-        cells[3] = { f, v: h };
+        cells[3] = { f: `${ref(row, end(d))}-${ref(row, start(d))}`, v: (e.end as number) - (e.start as number) };
+        cells[4] = { f, v: h };
         if (guestName !== null) {
           cells[1] = guestName || null;
-          fill = COLORS.orange;
+          fill = COLORS.guest;
           midBold = true;
         } else if (e.location.trim()) {
           cells[1] = [e.location.trim(), e.tag].filter(Boolean).join(' ');
@@ -195,22 +263,25 @@ export function buildWeekSheet(input: WeekExcelInput): Sheet {
         } else {
           cells[1] = e.tag || null;
           midFill = tagFill(e.tag);
+          midBold = !!midFill;
         }
         hoursByDay[d].push({ row, hours: h, training: e.training, guest: guestName !== null });
         total += h;
       } else if (e) {
         const label = e.type === 'leave' ? '請假' : 'OFF';
         cells[1] = e.note.trim() ? `${label} ${e.note.trim()}` : label;
+        midBold = e.type !== 'leave';
         if (e.type === 'off_request') midColor = COLORS.red;
       }
       sheet.set(row, start(d), cells[0], { left: T, top: T, bottom: T, h: 'center', fill });
       sheet.set(row, mid(d), cells[1], { top: T, bottom: T, h: 'center', fill: midFill ?? fill, color: midColor, bold: midBold });
-      sheet.set(row, end(d), cells[2], { top: T, bottom: T, h: 'center', fill });
-      sheet.set(row, hoursCol(d), cells[3], { ...box, numFmt: HOURS_FMT });
+      sheet.set(row, end(d), cells[2], { right: T, top: T, bottom: T, h: 'center', fill });
+      sheet.set(row, spanCol(d), cells[3], { ...box, color: COLORS.white, numFmt: HOURS_FMT });
+      sheet.set(row, hoursCol(d), cells[4], { ...box, numFmt: HOURS_FMT });
       refs.push(ref(row, hoursCol(d)));
     }
-    sheet.set(row, TOTAL, { f: `SUM(${refs.join(',')})`, v: total }, { ...box, numFmt: guestName === null ? HOURS_FMT : HOURS_OR_BLANK });
-    sheet.height(row, 18);
+    totalCell(row, { f: `SUM(${refs.join(',')})`, v: total }, { numFmt: guestName === null ? HOURS_FMT : HOURS_OR_BLANK });
+    sheet.height(row, 25.9);
     row++;
   };
 
@@ -234,7 +305,7 @@ export function buildWeekSheet(input: WeekExcelInput): Sheet {
   const lastPerson = row - 1;
 
   // ---- 每日統計 ----
-  const dayRange = (d: number, from: number, to: number) => `${ref(from, hoursCol(d))}:${ref(to, hoursCol(d))}`;
+  const colRange = (col: number, from: number, to: number) => `${ref(from, col)}:${ref(to, col)}`;
   const statRow = (
     label: string,
     style: CellStyle,
@@ -242,26 +313,29 @@ export function buildWeekSheet(input: WeekExcelInput): Sheet {
     totalStyle: CellStyle = style,
   ) => {
     const r = row++;
-    sheet.set(r, LABEL, label, { ...box, bold: true, ...style });
+    labelCell(r, label, { bold: true, ...style });
     const values: number[] = [];
     for (const d of DAYS) {
       const c = cell(d);
       values.push(c.v);
-      sheet.merge(r, start(d), r, hoursCol(d), c, { ...box, numFmt: HOURS_FMT, ...style });
+      dayCell(r, d, c, { ...box, numFmt: HOURS_FMT, ...style });
     }
-    sheet.set(r, TOTAL, { f: `SUM(${ref(r, start(0))}:${ref(r, hoursCol(6))})`, v: sum(values) }, { ...box, numFmt: HOURS_FMT, ...totalStyle });
-    sheet.height(r, 18);
+    totalCell(r, { f: `SUM(${ref(r, start(0))}:${ref(r, hoursCol(6))})`, v: sum(values) }, { numFmt: HOURS_FMT, ...totalStyle });
+    sheet.height(r, 24);
     return { row: r, values };
   };
-  statRow('Manpower', {}, (d) => ({ f: `COUNT(${dayRange(d, firstPerson, lastPerson)})`, v: hoursByDay[d].length }));
-  const labor = statRow('Labor Hours', {}, (d) => ({ f: `SUM(${dayRange(d, firstPerson, lastPerson)})`, v: sum(hoursByDay[d].map((x) => x.hours)) }));
-  const support = statRow('支援時數', { fill: COLORS.supportRow }, (d) => ({
-    f: `SUM(${dayRange(d, firstGuest, lastPerson)})`,
+  statRow('Manpower', {}, (d) => ({ f: `COUNTA(${colRange(start(d), firstPerson, lastPerson)})`, v: hoursByDay[d].length }));
+  const labor = statRow('Labor Hours', { bold: true }, (d) => ({
+    f: `SUM(${colRange(hoursCol(d), firstPerson, lastPerson)})`,
+    v: sum(hoursByDay[d].map((x) => x.hours)),
+  }));
+  const support = statRow('支援時數', { fill: COLORS.supportRow, bold: true, top: 'double' }, (d) => ({
+    f: `SUM(${colRange(hoursCol(d), firstGuest, lastPerson)})`,
     v: sum(hoursByDay[d].filter((x) => x.guest).map((x) => x.hours)),
   }));
   const training = statRow(
     '教育訓練時數',
-    { fill: COLORS.yellow },
+    { fill: COLORS.yellow, bold: true },
     (d) => {
       const list = hoursByDay[d].filter((x) => x.training);
       return {
@@ -269,11 +343,11 @@ export function buildWeekSheet(input: WeekExcelInput): Sheet {
         v: sum(list.map((x) => x.hours)),
       };
     },
-    {},
+    { bold: true },
   );
   statRow(
     '實際生產時數',
-    { fill: COLORS.yellow },
+    { fill: COLORS.yellow, bold: true, bottom: 'double' },
     (d) => {
       const at = (r: number) => ref(r, start(d));
       return {
@@ -281,96 +355,143 @@ export function buildWeekSheet(input: WeekExcelInput): Sheet {
         v: labor.values[d] - support.values[d] - training.values[d],
       };
     },
-    {},
+    { bold: true, bottom: 'double' },
+  );
+
+  // ---- 隱藏的第 8～13 列：營業額、來客數、客單價、生產力（營業額和來客數可以在 Excel 裡自己填） ----
+  const hiddenRow = (r: number, label: string, cell: (d: number) => CellValue, total: CellValue, numFmt: string) => {
+    labelCell(r, label, { bold: true });
+    for (const d of DAYS) dayCell(r, d, cell(d), { ...box, numFmt });
+    totalCell(r, total, { numFmt });
+    sheet.height(r, 21);
+    sheet.hideRow(r);
+  };
+  const dayRef = (r: number, d: number) => ref(r, start(d));
+  const tRef = (r: number) => ref(r, TOTAL);
+  const sumRow = (r: number) => ({ f: `SUM(${ref(r, start(0))}:${ref(r, hoursCol(6))})`, v: 0 });
+  /** a ÷ b；a 還沒填時留白（還沒有營業額、來客數時都是空的） */
+  const ratio = (a: string, b: string) => ({ f: `IF(${a}>0,IFERROR(${a}/${b},""),"")`, v: '' });
+  hiddenRow(ROW.sales, 'Sales 營業額', () => null, sumRow(ROW.sales), MONEY_FMT);
+  hiddenRow(ROW.tc, 'TC 來客數', () => null, sumRow(ROW.tc), '#,##0');
+  hiddenRow(ROW.ac, 'AC 平均客單價', (d) => ratio(dayRef(ROW.sales, d), dayRef(ROW.tc, d)), ratio(tRef(ROW.sales), tRef(ROW.tc)), MONEY_FMT);
+  hiddenRow(ROW.prodTc, 'Productivity (Per man hours)', (d) => ratio(dayRef(ROW.tc, d), dayRef(ROW.labor, d)), ratio(tRef(ROW.tc), tRef(ROW.labor)), '#,##0.00');
+  hiddenRow(ROW.prodSales, 'Productivity $', (d) => ratio(dayRef(ROW.sales, d), dayRef(ROW.labor, d)), ratio(tRef(ROW.sales), tRef(ROW.labor)), '#,##0.00');
+  hiddenRow(
+    ROW.labor,
+    'Labor Hours',
+    (d) => ({ f: ref(labor.row, start(d)), v: labor.values[d] }),
+    { f: `SUM(${ref(ROW.labor, start(0))}:${ref(ROW.labor, hoursCol(6))})`, v: sum(labor.values) },
+    '#,##0.0',
   );
 
   // ---- 每日事項 ----
   const noteOf = new Map(input.dayNotes.map((n) => [n.date, n]));
-  const noteRow = (label: string, style: CellStyle, text: (d: number) => string, minLines = 1) => {
-    const r = row++;
-    sheet.set(r, LABEL, label, { ...box, bold: true, ...style });
+  /** 一列（或兩列合併）的每日文字，回傳第一列的列號 */
+  const noteRow = (label: string, style: CellStyle, text: (d: number) => string, opts: { minLines?: number; rows?: number; lineHeight?: number; width?: number } = {}) => {
+    const { minLines = 1, rows = 1, lineHeight = 20, width = 24 } = opts;
+    const r = row;
+    row += rows;
+    sheet.merge(r, LABEL, r + rows - 1, LABEL, label, { ...box, bold: true, ...style });
     let maxLines = minLines;
     for (const d of DAYS) {
       const t = text(d);
-      maxLines = Math.max(maxLines, wrapLines(t, 22));
-      sheet.merge(r, start(d), r, hoursCol(d), t || null, { ...box, wrap: true, ...style });
+      maxLines = Math.max(maxLines, wrapLines(t, width));
+      dayCell(r, d, t || null, { ...box, wrap: true, ...style }, r + rows - 1);
     }
-    sheet.set(r, TOTAL, null, { ...box });
-    sheet.height(r, maxLines * LINE + 6);
+    const height = maxLines * lineHeight + 8;
+    for (let i = 0; i < rows; i++) sheet.height(r + i, Math.max(20, height / rows));
     return r;
   };
   noteRow(
     '值班人員',
     { fill: COLORS.duty },
     (d) => [input.duties[d]?.early && `早 ${input.duties[d].early}`, input.duties[d]?.late && `晚 ${input.duties[d].late}`].filter(Boolean).join('\n'),
-    2,
+    { minLines: 2 },
   );
-  noteRow('休息說明', { fill: COLORS.breakRow }, (d) => lines(noteOf.get(dates[d])?.breakNote, /[、，,；;\n]/).join('\n'), 2);
+  const breakRow = noteRow('休息說明', { fill: COLORS.breakRow }, (d) => lines(noteOf.get(dates[d])?.breakNote, /[、，,；;\n]/).join('\n'), {
+    minLines: 2,
+    rows: 2,
+  });
 
   const tasks = dates.map((date) => lines(noteOf.get(date)?.tasks, /[；;\n]/));
   const taskRows = Math.max(2, ...tasks.map((t) => t.length));
   const firstTask = row;
-  for (let i = 0; i < taskRows; i++) {
-    noteRow('每日工作分配', { fill: COLORS.taskRow }, (d) => tasks[d][i] ?? '');
-  }
+  for (let i = 0; i < taskRows; i++) noteRow('每日工作分配', { fill: COLORS.taskRow }, (d) => tasks[d][i] ?? '', { minLines: 2 });
   sheet.merge(firstTask, LABEL, row - 1, LABEL, '每日工作分配', { ...box, bold: true, fill: COLORS.taskRow });
 
-  noteRow('重點事項', { fill: COLORS.orange, bold: true }, (d) => lines(noteOf.get(dates[d])?.keyNote, /[；;\n]/).join('\n'));
-  // 標題欄不要底色，和原本的表一樣
-  sheet.get(row - 1, LABEL)!.style.fill = undefined;
-
-  const remarks = input.meta?.remarks.trim() ?? '';
-  const remarksRow = row++;
-  sheet.set(remarksRow, LABEL, '備註：', { h: 'right', bold: true });
-  sheet.merge(remarksRow, start(0), remarksRow, TOTAL, remarks || null, {
-    fill: COLORS.remarks,
-    color: COLORS.red,
-    bold: true,
-    wrap: true,
-    h: 'left',
-    size: 12,
+  const keyRow = noteRow('重點事項', { fill: COLORS.orange, bold: true, size: 16 }, (d) => lines(noteOf.get(dates[d])?.keyNote, /[；;\n]/).join('\n'), {
+    lineHeight: 22,
+    width: 21,
   });
-  sheet.height(remarksRow, Math.max(2, wrapLines(remarks, 180)) * 18 + 4);
+  // 標題欄不要底色、靠左，和原本的表一樣
+  sheet.set(keyRow, LABEL, '重點事項', { bold: true, h: 'left' });
 
-  // ---- 圖例 ----
-  const legend: [string, CellStyle][] = [
-    ['OFF  夥伴畫休', { color: COLORS.red }],
-    ['OFF  門市排休', {}],
-    ['請假', {}],
-    ['交班', { fill: COLORS.handover }],
-    ['清帳、交班/清帳', { fill: COLORS.cash }],
-    ['外店支援', { fill: COLORS.orange }],
-    ['教育訓練', { fill: COLORS.training }],
-  ];
-  sheet.set(8, LEGEND, '圖例', { bold: true, h: 'center' });
-  legend.forEach(([text, style], i) => sheet.set(9 + i, LEGEND, text, { ...box, ...style }));
+  // ---- 備註：第一行紅色大字，其餘黑字，至少兩列 ----
+  const remarks = remarkLines(input.meta?.remarks ?? '');
+  const firstRemark = row;
+  const remarkCount = Math.max(2, remarks.length);
+  for (let i = 0; i < remarkCount; i++) {
+    const r = row++;
+    const text = remarks[i] ?? '';
+    const first = i === 0;
+    sheet.merge(r, start(0), r, hoursCol(6), text || null, {
+      fill: COLORS.remarks,
+      color: first ? COLORS.red : undefined,
+      bold: true,
+      wrap: true,
+      h: 'left',
+      size: first ? 18 : FONT_SIZE,
+    });
+    sheet.height(r, first ? wrapLines(text, 130) * 26 + 4 : wrapLines(text, 170) * 20 + 4);
+  }
+  sheet.set(firstRemark, LABEL, '備註：', { h: 'right', bold: true });
+  const lastRow = row - 1;
+
+  // ---- 圖例（AL 欄，和原檔同位置） ----
+  const legend = (r: number, text: string, style: CellStyle) => sheet.set(r, TOTAL, text, { h: 'left', ...style });
+  legend(breakRow, '夥伴畫休', { color: COLORS.red });
+  legend(breakRow + 1, '門市排休', {});
+  legend(firstTask, '工作分配', {});
+  legend(firstRemark, '新進教育訓練(多出人力)', { fill: COLORS.training });
+  legend(firstRemark + 1, '班表修正', { fill: COLORS.fix });
 
   // ---- 最上面：門市、營業額、人力成本目標 ----
-  const label = (r: number, c1: number, c2: number, text: string) => sheet.merge(r, c1, r, c2, text, { h: 'center' });
-  const input_: CellStyle = { ...box, fill: COLORS.input, borderColor: COLORS.inputBorder };
-  for (const r of [1, 2, 3, 4]) sheet.height(r, 19);
+  const label = (r: number, c1: number, c2: number, text: string, style: CellStyle = {}) => sheet.merge(r, c1, r, c2, text, { h: 'center', ...style });
+  const input_: CellStyle = {
+    fill: COLORS.input,
+    left: 'medium',
+    right: 'medium',
+    top: 'medium',
+    bottom: 'medium',
+    borderColor: COLORS.inputBorder,
+    bold: true,
+    h: 'center',
+  };
+  [26.25, 21, 21, 27.2, 27.2].forEach((h, i) => sheet.height(ROW.title + i, h));
 
-  sheet.merge(1, start(0), 1, hoursCol(3), 'WEEKLY SCHEDULE', { h: 'center', size: 12, bottom: T });
-  label(1, start(4), hoursCol(4), 'SHOP');
-  sheet.merge(1, start(5), 1, end(5), input.storeName, input_);
-  label(1, start(6), hoursCol(6), '預估週營業額');
+  sheet.merge(ROW.title, start(0), ROW.title, start(4), 'WEEKLY SCHEDULE', { h: 'center', bold: true, bottom: 'medium' });
+  label(ROW.title, mid(4), hoursCol(4), 'SHOP', { bold: true });
+  sheet.merge(ROW.title, start(5), ROW.title, end(5), input.storeName, input_);
+  label(ROW.title, spanCol(5), end(6), '預估週營業額', { bold: true, h: 'right' });
   const revenue = input.meta?.revenueForecast ?? null;
-  const revenueRef = ref(1, TOTAL);
-  sheet.set(1, TOTAL, revenue, { ...box, fill: COLORS.revenue, numFmt: '"NT$"#,##0' });
+  const revenueRef = ref(ROW.title, spanCol(6));
+  sheet.merge(ROW.title, spanCol(6), ROW.title, TOTAL, revenue, { fill: COLORS.revenue, bold: true, h: 'center', numFmt: MONEY_FMT });
+
+  label(ROW.hours, start(0), spanCol(1), '營業時間');
+  sheet.merge(ROW.hours, start(2), ROW.hours, hoursCol(4), businessHoursText(s.businessHours), { fill: COLORS.input, bold: true, h: 'center' });
 
   const ftMonth = Number(input.ft.month.slice(5));
-  sheet.merge(2, LABEL, 3, LABEL, `${ftMonth}月 FT: off${input.ft.offDays}-${input.ft.hours}HR`, { fill: COLORS.ftBox, size: 13, h: 'center' });
-  if (input.meta?.dutyManager.trim()) sheet.set(4, LABEL, `值班主管：${input.meta.dutyManager.trim()}`, { h: 'center' });
-  label(2, start(0), hoursCol(0), '營業時間');
-  sheet.merge(2, start(1), 2, hoursCol(3), businessHoursText(s.businessHours), { fill: COLORS.input, h: 'center' });
-  label(2, start(6), hoursCol(6), '非生產力工時：');
-  sheet.set(2, TOTAL, null, box);
+  // 粉紅色的正職工時框佔兩列（B4～B5），和原檔一樣
+  sheet.merge(ROW.ft, LABEL, ROW.pct, LABEL, `${ftMonth}月 FT: off${input.ft.offDays}-${input.ft.hours}HR`, { fill: COLORS.ftBox, size: 18, h: 'center' });
+  if (input.meta?.dutyManager.trim()) sheet.set(ROW.target, LABEL, `值班主管：${input.meta.dutyManager.trim()}`, { h: 'center' });
+  label(ROW.ft, hoursCol(5), end(6), '非生產力工時：');
+  sheet.set(ROW.ft, TOTAL, null, box);
 
-  const pctRef = ref(3, start(1));
-  const wageRef = ref(3, start(5));
-  const costRef = ref(3, start(3));
-  const targetRef = ref(4, start(1));
-  const plannedRef = ref(4, start(3));
+  const pctRef = ref(ROW.pct, start(1));
+  const wageRef = ref(ROW.pct, start(5));
+  const costRef = ref(ROW.pct, mid(3));
+  const targetRef = ref(ROW.target, start(1));
+  const plannedRef = ref(ROW.target, mid(3));
   const hasRevenue = revenue !== null && revenue > 0;
   // 手動填的人力成本目標直接寫成數字（和 Labor %、平均時薪一樣是可以改的格子），沒填就用公式
   const manualCost = input.meta?.laborCostTarget ?? null;
@@ -379,41 +500,70 @@ export function buildWeekSheet(input: WeekExcelInput): Sheet {
   const targetHours = targetCost !== null && s.avgWage > 0 ? targetCost / s.avgWage : null;
   const planned = sum(labor.values);
 
-  label(3, start(0), hoursCol(0), 'Labor %目標：');
-  sheet.merge(3, start(1), 3, end(1), s.laborPctTarget / 100, { ...input_, numFmt: '0.0%' });
-  label(3, start(2), hoursCol(2), '人力成本$目標：');
-  if (costIsManual) sheet.merge(3, start(3), 3, end(3), manualCost, { ...input_, numFmt: '"$"#,##0' });
-  else sheet.merge(3, start(3), 3, hoursCol(3), { f: `IF(${revenueRef}>0,${revenueRef}*${pctRef},"")`, v: targetCost ?? '' }, { h: 'center', numFmt: '"$"#,##0' });
-  label(3, start(4), hoursCol(4), '平均時薪：');
-  sheet.merge(3, start(5), 3, end(5), s.avgWage, { ...input_, numFmt: '#,##0' });
-  label(3, start(6), hoursCol(6), '每人平均可上班次:');
-  sheet.set(3, TOTAL, null, input_);
+  label(ROW.pct, start(0), spanCol(0), 'Labor %目標：');
+  sheet.merge(ROW.pct, start(1), ROW.pct, mid(1), s.laborPctTarget / 100, { ...input_, numFmt: '0.0%' });
+  label(ROW.pct, start(2), start(3), '人力成本$目標：');
+  if (costIsManual) sheet.merge(ROW.pct, mid(3), ROW.pct, spanCol(3), manualCost, { ...input_, numFmt: '"$"#,##0' });
+  else {
+    sheet.merge(ROW.pct, mid(3), ROW.pct, spanCol(3), { f: `IF(${revenueRef}>0,${revenueRef}*${pctRef},"")`, v: targetCost ?? '' }, { h: 'center', numFmt: '"$"#,##0' });
+  }
+  label(ROW.pct, start(4), spanCol(4), '平均時薪：');
+  sheet.merge(ROW.pct, start(5), ROW.pct, mid(5), s.avgWage, { ...input_, numFmt: '#,##0' });
+  label(ROW.pct, spanCol(5), spanCol(6), '每人平均可上班次:');
+  sheet.set(ROW.pct, TOTAL, null, input_);
 
-  label(4, start(0), hoursCol(0), '目標排班時數：');
-  sheet.merge(4, start(1), 4, end(1), { f: `IFERROR(${costRef}/${wageRef},"")`, v: targetHours ?? '' }, { h: 'center', numFmt: '0' });
-  label(4, start(2), hoursCol(2), '預估班表時數：');
-  sheet.merge(4, start(3), 4, hoursCol(3), { f: ref(labor.row, TOTAL), v: planned }, { h: 'center', numFmt: '0' });
-  label(4, start(4), hoursCol(4), '時數超過 /不足');
-  sheet.merge(4, start(5), 4, end(5), { f: `IFERROR(${plannedRef}-${targetRef},"")`, v: targetHours === null ? '' : planned - targetHours }, {
+  label(ROW.target, start(0), spanCol(0), '目標排班時數：');
+  sheet.merge(ROW.target, start(1), ROW.target, mid(1), { f: `IFERROR(${costRef}/${wageRef},"")`, v: targetHours ?? '' }, { h: 'center', bold: true, numFmt: '#,##0' });
+  label(ROW.target, start(2), start(3), '預估班表時數：');
+  sheet.merge(ROW.target, mid(3), ROW.target, spanCol(3), { f: tRef(ROW.labor), v: planned }, { h: 'center', bold: true, numFmt: '#,##0' });
+  label(ROW.target, start(4), spanCol(4), '時數超過 /不足');
+  sheet.merge(ROW.target, start(5), ROW.target, mid(5), { f: `IFERROR(${plannedRef}-${targetRef},"")`, v: targetHours === null ? '' : planned - targetHours }, {
     h: 'center',
-    numFmt: '+0;-0;0',
+    numFmt: '#,##0;-#,##0;0',
   });
-  label(4, start(6), hoursCol(6), '目標生產力:');
+  label(ROW.target, spanCol(5), spanCol(6), '目標生產力:');
   sheet.set(
-    4,
+    ROW.target,
     TOTAL,
     { f: `IF(${revenueRef}>0,IFERROR(${revenueRef}/${targetRef},""),"")`, v: hasRevenue && targetHours ? revenue / targetHours : '' },
-    { ...box, numFmt: '#,##0' },
+    { h: 'center', numFmt: '#,##0' },
   );
 
+  // ---- 右邊的班表異動表（不在列印範圍內，給店裡記錄改班） ----
+  const hair = 'hair' as const;
+  const logCell: CellStyle = { left: hair, right: hair, top: hair, bottom: hair, h: 'center' };
+  const logRow = (r: number, name: CellValue, style: CellStyle = {}) => {
+    sheet.set(r, LOG, name, { ...logCell, left: 'medium', right: 'medium', ...style });
+    for (let c = LOG + 1; c < LOG_REASON; c++) sheet.set(r, c, null, { ...logCell, ...style });
+    sheet.merge(r, LOG_REASON, r, LOG_END, null, { ...logCell, right: 'medium', h: 'left', ...style });
+  };
+  const medium: CellStyle = { left: 'medium', right: 'medium', top: 'medium', bottom: 'medium', h: 'center' };
+  sheet.merge(ROW.date, LOG, ROW.date, LOG_END, '班表異動', { ...medium, fill: COLORS.changeLog });
+  logRow(bh, { f: ref(bh, LABEL), v: '營業時間' });
+  sheet.set(ROW.name, LOG, null, medium);
+  ['原時段', '更改後夥伴', '更改後'].forEach((t, i) => sheet.set(ROW.name, LOG + 1 + i, t, medium));
+  sheet.merge(ROW.name, LOG_REASON, ROW.name, LOG_END, '原因', medium);
+  for (let r = firstPerson; r <= lastPerson; r++) logRow(r, { f: ref(r, LABEL), v: sheet.get(r, LABEL)!.value as string });
+  logRow(lastPerson + 1, '特殊', { bottom: 'medium' });
+
+  // ---- 列印：只印 A～AL，和原檔一樣 ----
+  sheet.printArea = `A${ROW.title}:${colName(TOTAL)}${lastRow}`;
   return sheet;
 }
 
 export function weekExcelBytes(input: WeekExcelInput, date?: Date): Uint8Array<ArrayBuffer> {
-  return workbookBytes(buildWeekSheet(input), { landscape: true, fitToPage: true }, date);
+  return workbookBytes(
+    buildWeekSheet(input),
+    {
+      landscape: true,
+      fitToPage: true,
+      // 原檔的邊界（英吋）
+      margins: { left: 0.24, right: 0.24, top: 0.75, bottom: 0.75, header: 0.31, footer: 0.31 },
+    },
+    date,
+  );
 }
 
 export function weekExcelFileName(storeName: string, weekStart: string): string {
   return `${storeName}_週班表_${weekStart}.xlsx`;
 }
-

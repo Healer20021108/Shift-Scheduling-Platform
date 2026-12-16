@@ -1,8 +1,8 @@
-// 極簡 Excel（.xlsx）產生器：只做匯出班表需要的部分（一張工作表、格式、合併儲存格、公式）。
+// 極簡 Excel（.xlsx）產生器：只做匯出班表需要的部分（一張工作表、格式、合併儲存格、公式、隱藏欄列、列印範圍）。
 // .xlsx 是 zip 壓縮檔，裡面放幾個 XML；這裡用不壓縮的 zip，Excel、Numbers、Google 試算表都能開。
 
 export type Align = 'left' | 'center' | 'right';
-export type BorderStyle = 'thin' | 'medium';
+export type BorderStyle = 'thin' | 'medium' | 'double' | 'hair';
 
 export interface CellStyle {
   bold?: boolean;
@@ -55,6 +55,19 @@ export class Sheet {
   readonly merges: string[] = [];
   readonly colWidths = new Map<number, number>();
   readonly rowHeights = new Map<number, number>();
+  readonly hiddenCols = new Set<number>();
+  readonly hiddenRows = new Set<number>();
+  /** 沒有指定字級的格子用這個大小 */
+  fontSize = 11;
+  /**
+   * 活頁簿的基本字型大小。Excel 的欄寬是用基本字型的字寬當單位，
+   * 所以它要和原本的檔案一樣，欄寬才會一樣寬（格子裡的字用 fontSize）。
+   */
+  baseFontSize = 11;
+  /** 開檔時的顯示比例（%） */
+  zoom = 100;
+  /** 列印範圍，例如 'A2:AL50'；沒設定就印整張 */
+  printArea: string | null = null;
 
   constructor(public name: string) {}
 
@@ -95,8 +108,16 @@ export class Sheet {
     this.rowHeights.set(row, h);
   }
 
+  hideCol(col: number) {
+    this.hiddenCols.add(col);
+  }
+
+  hideRow(row: number) {
+    this.hiddenRows.add(row);
+  }
+
   get maxRow(): number {
-    return Math.max(1, ...this.cells.keys(), ...this.rowHeights.keys());
+    return Math.max(1, ...this.cells.keys(), ...this.rowHeights.keys(), ...this.hiddenRows);
   }
 
   get maxCol(): number {
@@ -121,12 +142,19 @@ const argb = (rgb: string) => `FF${rgb.replace(/^#/, '').toUpperCase()}`;
 
 /** 把格式整理成 styles.xml 需要的字型、底色、框線、數字格式，重複的只寫一次 */
 class StyleTable {
-  fonts = [`<font><sz val="11"/><color rgb="FF000000"/><name val="${FONT}"/><family val="2"/><charset val="136"/></font>`];
+  fonts: string[];
   fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'];
   borders = ['<border><left/><right/><top/><bottom/><diagonal/></border>'];
   numFmts: string[] = [];
   xfs = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'];
   private index = new Map<string, number>();
+
+  constructor(
+    baseFontSize = 11,
+    private fontSize = 11,
+  ) {
+    this.fonts = [`<font><sz val="${baseFontSize}"/><color rgb="FF000000"/><name val="${FONT}"/><family val="2"/><charset val="136"/></font>`];
+  }
 
   private add(list: string[], xml: string): number {
     const i = list.indexOf(xml);
@@ -142,7 +170,7 @@ class StyleTable {
 
     const font = this.add(
       this.fonts,
-      `<font>${s.bold ? '<b/>' : ''}<sz val="${s.size ?? 11}"/><color rgb="${argb(s.color ?? '000000')}"/><name val="${FONT}"/><family val="2"/><charset val="136"/></font>`,
+      `<font>${s.bold ? '<b/>' : ''}<sz val="${s.size ?? this.fontSize}"/><color rgb="${argb(s.color ?? '000000')}"/><name val="${FONT}"/><family val="2"/><charset val="136"/></font>`,
     );
     const fill = s.fill
       ? this.add(this.fills, `<fill><patternFill patternType="solid"><fgColor rgb="${argb(s.fill)}"/><bgColor indexed="64"/></patternFill></fill>`)
@@ -211,7 +239,11 @@ export interface PageSetup {
   landscape?: boolean;
   /** 縮放到一頁寬、一頁高 */
   fitToPage?: boolean;
+  /** 邊界（英吋） */
+  margins?: { left: number; right: number; top: number; bottom: number; header: number; footer: number };
 }
+
+const DEFAULT_MARGINS = { left: 0.25, right: 0.25, top: 0.3, bottom: 0.3, header: 0.1, footer: 0.1 };
 
 function sheetXml(sheet: Sheet, styles: StyleTable, page: PageSetup): string {
   const rows: string[] = [];
@@ -219,19 +251,22 @@ function sheetXml(sheet: Sheet, styles: StyleTable, page: PageSetup): string {
   for (let r = 1; r <= maxRow; r++) {
     const cells = sheet.cells.get(r);
     const ht = sheet.rowHeights.get(r);
-    if (!cells && ht === undefined) continue;
+    const hidden = sheet.hiddenRows.has(r);
+    if (!cells && ht === undefined && !hidden) continue;
     const body = cells
       ? [...cells.entries()]
           .sort((a, b) => a[0] - b[0])
           .map(([c, cell]) => cellXml(ref(r, c), cell, styles.id(cell.style)))
           .join('')
       : '';
-    rows.push(`<row r="${r}"${ht !== undefined ? ` ht="${ht}" customHeight="1"` : ''}>${body}</row>`);
+    rows.push(`<row r="${r}"${ht !== undefined ? ` ht="${ht}" customHeight="1"` : ''}${hidden ? ' hidden="1"' : ''}>${body}</row>`);
   }
-  const cols = [...sheet.colWidths.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([c, w]) => `<col min="${c}" max="${c}" width="${w}" customWidth="1"/>`)
+  const cols = [...new Set([...sheet.colWidths.keys(), ...sheet.hiddenCols])]
+    .sort((a, b) => a - b)
+    .map((c) => `<col min="${c}" max="${c}" width="${sheet.colWidths.get(c) ?? 8.43}" customWidth="1"${sheet.hiddenCols.has(c) ? ' hidden="1"' : ''}/>`)
     .join('');
+  const m = page.margins ?? DEFAULT_MARGINS;
+  const zoom = sheet.zoom !== 100 ? ` zoomScale="${sheet.zoom}" zoomScaleNormal="${sheet.zoom}"` : '';
   const merges = sheet.merges.length
     ? `<mergeCells count="${sheet.merges.length}">${sheet.merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>`
     : '';
@@ -240,13 +275,13 @@ function sheetXml(sheet: Sheet, styles: StyleTable, page: PageSetup): string {
     `<worksheet xmlns="${NS_MAIN}" xmlns:r="${NS_REL}">` +
     (page.fitToPage ? '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' : '') +
     `<dimension ref="A1:${ref(maxRow, sheet.maxCol)}"/>` +
-    '<sheetViews><sheetView showGridLines="0" workbookViewId="0"/></sheetViews>' +
+    `<sheetViews><sheetView showGridLines="0"${zoom} workbookViewId="0"/></sheetViews>` +
     '<sheetFormatPr defaultRowHeight="16.5"/>' +
     (cols ? `<cols>${cols}</cols>` : '') +
     `<sheetData>${rows.join('')}</sheetData>` +
     merges +
     '<printOptions horizontalCentered="1"/>' +
-    '<pageMargins left="0.25" right="0.25" top="0.3" bottom="0.3" header="0.1" footer="0.1"/>' +
+    `<pageMargins left="${m.left}" right="${m.right}" top="${m.top}" bottom="${m.bottom}" header="${m.header}" footer="${m.footer}"/>` +
     `<pageSetup paperSize="9" orientation="${page.landscape ? 'landscape' : 'portrait'}"${page.fitToPage ? ' fitToWidth="1" fitToHeight="1"' : ''}/>` +
     '</worksheet>'
   );
@@ -257,9 +292,18 @@ export function safeSheetName(name: string): string {
   return name.replace(/[[\]:*?/\\]/g, '-').slice(0, 31) || 'Sheet1';
 }
 
+/** 'A2:AL50' → $A$2:$AL$50 */
+function absolute(range: string): string {
+  return range.replace(/([A-Z]+)(\d+)/g, '$$$1$$$2');
+}
+
 /** 產生 .xlsx 檔案內容 */
 export function workbookBytes(sheet: Sheet, page: PageSetup = {}, date = new Date()): Uint8Array<ArrayBuffer> {
-  const styles = new StyleTable();
+  const styles = new StyleTable(sheet.baseFontSize, sheet.fontSize);
+  const sheetName = safeSheetName(sheet.name);
+  const printArea = sheet.printArea
+    ? `<definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">${escapeXml(`'${sheetName.replace(/'/g, "''")}'!${absolute(sheet.printArea)}`)}</definedName></definedNames>`
+    : '';
   const sheetBody = sheetXml(sheet, styles, page); // 先產生工作表，styles 才會收集到所有格式
   const enc = new TextEncoder();
   const files: [string, string][] = [
@@ -286,7 +330,8 @@ export function workbookBytes(sheet: Sheet, page: PageSetup = {}, date = new Dat
       XML_HEAD +
         `<workbook xmlns="${NS_MAIN}" xmlns:r="${NS_REL}">` +
         '<bookViews><workbookView/></bookViews>' +
-        `<sheets><sheet name="${escapeXml(safeSheetName(sheet.name))}" sheetId="1" r:id="rId1"/></sheets>` +
+        `<sheets><sheet name="${escapeXml(sheetName)}" sheetId="1" r:id="rId1"/></sheets>` +
+        printArea +
         // 開檔時重新計算公式，Excel 會以自己的計算結果為準
         '<calcPr calcId="191029" fullCalcOnLoad="1"/>' +
         '</workbook>',
