@@ -21,7 +21,7 @@ export type Route =
   | { view: 'auto'; date: string | null }
   | { view: 'employees'; startAdding: boolean }
   | { view: 'calendar'; employeeId: number | null; month: string | null }
-  | { view: 'settings'; section?: 'auto-rules' | 'special-days' };
+  | { view: 'settings'; section?: 'auto-rules' | 'special-days' | 'data' };
 
 function parseHash(hash: string): Route {
   const [view, arg, arg2] = hash.replace(/^#\/?/, '').split('/');
@@ -29,7 +29,7 @@ function parseHash(hash: string): Route {
   if (view === 'auto') return { view: 'auto', date: arg || null };
   if (view === 'employees') return { view: 'employees', startAdding: arg === 'new' };
   if (view === 'calendar') return { view: 'calendar', employeeId: Number(arg) || null, month: arg2 || null };
-  if (view === 'settings') return { view: 'settings', section: arg === 'auto-rules' || arg === 'special-days' ? arg : undefined };
+  if (view === 'settings') return { view: 'settings', section: arg === 'auto-rules' || arg === 'special-days' || arg === 'data' ? arg : undefined };
   return { view: 'week', date: arg || null, metrics: arg2 === 'metrics' };
 }
 

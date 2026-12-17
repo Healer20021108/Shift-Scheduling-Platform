@@ -66,6 +66,10 @@ async function process(msg: WorkerRequest): Promise<WorkerReply> {
       b.replace(msg.bytes);
       await save(b);
       return { id: msg.id, ok: true, result: null };
+    case 'importTables':
+      b.importTables(msg.tables);
+      await save(b);
+      return { id: msg.id, ok: true, result: null };
     case 'reset':
       b.replace(null);
       await save(b);

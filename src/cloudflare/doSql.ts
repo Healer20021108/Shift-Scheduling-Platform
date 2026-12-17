@@ -5,6 +5,8 @@ const norm = (v: unknown): SqlValueIn => {
   if (v === undefined || v === null) return null;
   if (typeof v === 'bigint') return Number(v);
   if (typeof v === 'boolean') return v ? 1 : 0;
+  // Durable Objects 的 BLOB 參數要用 ArrayBuffer
+  if (v instanceof Uint8Array) return v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength) as ArrayBuffer;
   return v as SqlValueIn;
 };
 

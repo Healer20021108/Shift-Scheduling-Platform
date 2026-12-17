@@ -8,7 +8,7 @@ import { EmployeesView } from './views/EmployeesView';
 import { SettingsView } from './views/SettingsView';
 import { AutoView } from './views/AutoView';
 import { AvailabilityView } from './views/AvailabilityView';
-import { LocalNotice, UpdateBanner } from '@local';
+import { LocalNotice, SYNC_AVAILABLE, SyncBanner, SyncButton, UpdateBanner } from '@local';
 
 const NAV: { view: Route['view']; href: string; label: string; icon: string }[] = [
   { view: 'week', href: '#/week', label: '週班表', icon: 'week' },
@@ -69,6 +69,7 @@ export function App() {
           ))}
         </nav>
         <span className="spacer" />
+        {SYNC_AVAILABLE && <SyncButton />}
         {authRequired &&
           (canEdit ? (
             <button className="btn small ghost-light" onClick={logout} title="登出管理者">
@@ -84,6 +85,7 @@ export function App() {
       </header>
 
       <UpdateBanner />
+      {SYNC_AVAILABLE && <SyncBanner />}
       <LocalNotice />
 
       {authRequired && !canEdit && (

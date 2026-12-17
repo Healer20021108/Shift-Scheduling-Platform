@@ -24,10 +24,11 @@ export interface Fetcher {
 }
 
 export interface Env {
+  /** 改版前所有裝置共用的資料（只剩搬移用） */
   SCHEDULE: DurableObjectNamespace;
+  /** 雲端同步：每個店名一個 */
+  ACCOUNTS: DurableObjectNamespace;
   ASSETS: Fetcher;
-  /** 管理者密碼（在 Cloudflare 設成 Secret）。沒有設定時只能查看、不能修改 */
+  /** 改版前的管理者密碼：搬移舊版資料時要輸入 */
   ADMIN_PASSWORD?: string;
-  /** 設為 true 時，第一次啟動放示範資料 */
-  SEED_DEMO?: string;
 }

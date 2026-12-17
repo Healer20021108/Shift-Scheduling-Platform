@@ -7,13 +7,17 @@ import { installDeviceInteractions } from './device';
 import './styles.css';
 import './device.css';
 
-startLocalMode();
 installDeviceInteractions();
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <AppProvider>
-      <App />
-    </AppProvider>
-  </StrictMode>,
+const root = createRoot(document.getElementById('root')!);
+root.render(<div className="splash">載入中…</div>);
+// 有雲端同步時，先下載其他裝置的新資料再顯示
+void startLocalMode().finally(() =>
+  root.render(
+    <StrictMode>
+      <AppProvider>
+        <App />
+      </AppProvider>
+    </StrictMode>,
+  ),
 );
