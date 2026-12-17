@@ -8,7 +8,7 @@ compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
 # 自己的網域：部署時 Cloudflare 會自動建立 DNS 紀錄和 HTTPS 憑證（aercen.com 要在同一個 Cloudflare 帳號）
-routes = [{ pattern = "shift.aercen.com", custom_domain = true }]
+routes = [{ pattern = "pb.aercen.com", custom_domain = true }]
 
 # 網頁（npm run build:cf 產生）
 [assets]
