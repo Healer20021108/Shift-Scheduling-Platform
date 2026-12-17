@@ -148,6 +148,8 @@ npm run dev
    - 其他保持預設，按 **Deploy**。
 4. 打開 Cloudflare 給的網址（類似 `https://shift-scheduling.你的帳號.workers.dev`）就能使用。手機、平板用同一個網址，iPhone 可以「分享 → 加入主畫面」。
 
+**自己的網域**：`wrangler.toml` 的 `routes` 設定了 `shift.aercen.com`，部署時 Cloudflare 會自動建立 DNS 紀錄和 HTTPS 憑證（網域要在同一個 Cloudflare 帳號裡）。要換子網域，改 `pattern` 後推送到 `main` 即可。不同網址的瀏覽器資料是分開的：改用新網址時，在新網址按「雲端同步 → 登入已有的店」就會載入同一份班表。
+
 之後每次推送到 `main`，Cloudflare 會自動重新部署，雲端資料會保留。
 
 **改版前的資料（原本用管理者密碼登入編輯的版本）**

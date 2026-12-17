@@ -284,7 +284,7 @@ function SyncStartDialog({ onClose }: { onClose: () => void }) {
         />
         <label className="field">
           <span>店名</span>
-          <input value={store} onChange={(e) => setStore(e.target.value)} autoFocus autoComplete="username" placeholder="例如：裕隆城" maxLength={40} />
+          <input value={store} onChange={(e) => setStore(e.target.value)} autoFocus autoComplete="username" maxLength={40} />
         </label>
         <label className="field">
           <span>密碼</span>
