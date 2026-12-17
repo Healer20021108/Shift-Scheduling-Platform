@@ -165,6 +165,65 @@ h3 {
   display: block;
   margin-top: 2px;
 }
+/* 雲端同步 */
+.sync-notice {
+  background: #e8f1fd;
+  border-bottom-color: #b9d3f5;
+  color: #1d3f6e;
+  flex-wrap: wrap;
+}
+.sync-notice.warn {
+  background: #fdecea;
+  border-bottom-color: #f3c3bf;
+  color: #7d1f19;
+}
+.sync-notice > div:first-child {
+  flex: 1 1 260px;
+}
+.sync-notice .btn-row {
+  margin: 0;
+  flex-wrap: nowrap;
+}
+.btn.sync-btn.warn {
+  background: #fbe3c4;
+  color: #6b3d00;
+  border-color: transparent;
+}
+.sync-form .segmented {
+  align-self: flex-start;
+}
+.sync-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 14px;
+  margin: 0;
+}
+.sync-facts dt {
+  color: var(--muted);
+}
+.sync-facts dd {
+  margin: 0;
+}
+.sync-password {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.sync-password legend {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.inline-form .field {
+  flex: 1 1 220px;
+}
 .readonly-bar {
   background: #fff7e0;
   color: #7a5a00;

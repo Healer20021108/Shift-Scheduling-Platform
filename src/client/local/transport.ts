@@ -31,7 +31,19 @@ function call<T>(msg: WorkerRequestInput, transfer: Transferable[] = []): Promis
   });
 }
 
-export const localRequest = (method: string, path: string, body?: unknown) => call<LocalResponse>({ kind: 'request', method, path, body });
+/** 資料有修改時通知（雲端同步用） */
+const changeListeners = new Set<() => void>();
+export function onLocalChange(fn: () => void): () => void {
+  changeListeners.add(fn);
+  return () => changeListeners.delete(fn);
+}
+
+export async function localRequest(method: string, path: string, body?: unknown): Promise<LocalResponse> {
+  const r = await call<LocalResponse>({ kind: 'request', method, path, body });
+  if (method !== 'GET' && r.status < 400) for (const fn of changeListeners) fn();
+  return r;
+}
 export const exportBackup = () => call<Uint8Array>({ kind: 'export' });
 export const importBackup = (bytes: Uint8Array) => call<null>({ kind: 'import', bytes }, [bytes.buffer]);
 export const resetLocalData = () => call<null>({ kind: 'reset' });
+export const importTables = (tables: Record<string, Record<string, unknown>[]>) => call<null>({ kind: 'importTables', tables });

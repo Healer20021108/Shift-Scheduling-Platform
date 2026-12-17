@@ -11,7 +11,7 @@ import { Icon, Modal, Segmented, TimeSelect } from '../components/ui';
 import { preparePairs, type PairDrafts } from '../components/employeePairs';
 import { AutoRulesEditor } from '../components/AutoRulesEditor';
 import { SpecialDaysCard } from '../components/specialDays';
-import { LocalDataCard, LOCAL_MODE } from '@local';
+import { LegacyCard, LocalDataCard, LOCAL_MODE, SYNC_AVAILABLE, SyncCard } from '@local';
 
 const lines = (s: string) =>
   s
@@ -30,7 +30,7 @@ function reveal(section: string) {
   (invalid ?? target).scrollIntoView({ block: invalid ? 'center' : 'start' });
 }
 
-export function SettingsView({ section }: { section?: 'auto-rules' | 'special-days' }) {
+export function SettingsView({ section }: { section?: 'auto-rules' | 'special-days' | 'data' }) {
   const { store, stores, canEdit, authRequired, run, replaceStore, reloadStores, selectStore, timeFormat, setTimeFormat, logout, allEmployees, employees, notify } = useApp();
   const [adding, setAdding] = useState(false);
   useEffect(() => {
@@ -306,8 +306,10 @@ export function SettingsView({ section }: { section?: 'auto-rules' | 'special-da
           )}
         </details>
         {LOCAL_MODE && (
-          <details className="advanced-settings">
-            <summary>資料與備份<small>下載備份、還原或清除本機資料</small></summary>
+          <details className="advanced-settings" id="data" open={SYNC_AVAILABLE || undefined}>
+            <summary>資料與備份<small>{SYNC_AVAILABLE ? '雲端同步、' : ''}下載備份、還原或清除本機資料</small></summary>
+            {SYNC_AVAILABLE && <SyncCard />}
+            {SYNC_AVAILABLE && <LegacyCard />}
             <LocalDataCard />
           </details>
         )}

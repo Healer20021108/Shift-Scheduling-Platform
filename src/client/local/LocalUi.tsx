@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { todayLocal } from '../../shared/dates';
 import { useApp } from '../context';
+import { SYNC_AVAILABLE } from './mode';
+import { sync, useSyncedStore } from './syncHooks';
 import { exportBackup, importBackup, resetLocalData } from './transport';
 
 const NOTICE_KEY = 'shift.localNotice';
@@ -17,7 +19,15 @@ export function LocalNotice(): ReactElement | null {
   return (
     <div className="local-notice no-print" role="note">
       <div>
-        <b>試用版</b>　可直接<a href="#/auto">試排下週</a>，或到<a href="#/settings">設定</a>新增門市。資料只存在這台裝置的瀏覽器，換裝置或清除資料前請先下載備份。
+        {SYNC_AVAILABLE ? (
+          <>
+            <b>不用登入就能使用</b>　班表存在這台裝置的瀏覽器。要在手機、平板、電腦之間使用同一份班表，按右上角「雲端同步」，輸入店名和密碼。
+          </>
+        ) : (
+          <>
+            <b>試用版</b>　可直接<a href="#/auto">試排下週</a>，或到<a href="#/settings">設定</a>新增門市。資料只存在這台裝置的瀏覽器，換裝置或清除資料前請先下載備份。
+          </>
+        )}
         {iosBrowser && (
           <span className="local-notice-ios">
             iPhone 建議先按「分享 → 加入主畫面」，之後都從主畫面打開（在 Safari 裡輸入的資料不會帶到主畫面）。
@@ -119,11 +129,15 @@ export function LocalDataCard(): ReactElement | null {
     }
   };
 
+  const synced = useSyncedStore();
+  const alsoCloud = synced ? `\n雲端同步中：「${synced}」的雲端資料和其他裝置也會一起換掉。` : '';
+
   const restore = async (file: File) => {
-    if (!window.confirm(`用「${file.name}」還原？這台裝置目前的資料會被取代。`)) return;
+    if (!window.confirm(`用「${file.name}」還原？這台裝置目前的資料會被取代。${alsoCloud}`)) return;
     setBusy(true);
     try {
       await importBackup(new Uint8Array(await file.arrayBuffer()));
+      sync.markChanged();
       window.location.reload();
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error');
@@ -132,10 +146,11 @@ export function LocalDataCard(): ReactElement | null {
   };
 
   const reset = async () => {
-    if (!window.confirm('清除這台裝置上的所有排班資料，回到示範資料？建議先下載備份。')) return;
+    if (!window.confirm(`清除這台裝置上的所有排班資料，回到示範資料？建議先下載備份。${alsoCloud}`)) return;
     setBusy(true);
     try {
       await resetLocalData();
+      sync.markChanged();
       window.location.reload();
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error');
@@ -146,9 +161,15 @@ export function LocalDataCard(): ReactElement | null {
   return (
     <section className="card">
       <h2>資料與備份</h2>
-      <p className="hint">
-        這是試用版：班表存在這台裝置的瀏覽器裡，不會上傳到任何伺服器。只要不清除瀏覽器的網站資料，就會一直保留；換裝置或清除資料就會不見，請定期下載備份。
-      </p>
+      {SYNC_AVAILABLE ? (
+        <p className="hint">
+          班表存在這台裝置的瀏覽器裡。開啟雲端同步後，每次修改都會另外存一份到雲端；沒有開啟時，換裝置或清除瀏覽器資料就會不見，請定期下載備份。
+        </p>
+      ) : (
+        <p className="hint">
+          這是試用版：班表存在這台裝置的瀏覽器裡，不會上傳到任何伺服器。只要不清除瀏覽器的網站資料，就會一直保留；換裝置或清除資料就會不見，請定期下載備份。
+        </p>
+      )}
       {persisted !== null && (
         <p className="hint">{persisted ? '✓ 瀏覽器已同意長期保存這個網站的資料。' : '瀏覽器在儲存空間不足時，可能會清除這個網站的資料。加入主畫面後比較不會被清除。'}</p>
       )}

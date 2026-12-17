@@ -2,7 +2,7 @@
  * 瀏覽器試用版的「伺服器」：和正式版用同一份 API（server/routes.ts）、
  * 同一份資料庫程式（server/db.ts），只是 SQLite 換成 sql.js、資料存在瀏覽器裡。
  */
-import type { Database, SqlJsStatic } from 'sql.js';
+import type { Database, SqlJsStatic, SqlValue } from 'sql.js';
 import { createRepo, initDatabase } from '../../server/db';
 import { createRoutes, HttpError } from '../../server/routes';
 import { seedIfEmpty } from '../../server/seed';
@@ -31,6 +31,8 @@ export interface LocalBackend {
   exportBytes(): Uint8Array;
   /** 換成另一份資料庫；null = 重新建立示範資料 */
   replace(bytes: Uint8Array | null): void;
+  /** 換成用各資料表的內容建立的資料庫（搬移改版前的雲端資料） */
+  importTables(tables: Record<string, Record<string, unknown>[]>): void;
 }
 
 export class InvalidBackupError extends Error {}
@@ -92,5 +94,40 @@ export function createLocalBackend(SQL: SqlJsStatic, bytes: Uint8Array | null): 
     replace(data) {
       open(data);
     },
+    importTables(tables) {
+      open(buildFromTables(SQL, tables));
+    },
   };
+}
+
+const cell = (v: unknown): SqlValue => (v === undefined || v === null ? null : typeof v === 'boolean' ? (v ? 1 : 0) : (v as SqlValue));
+
+/** 用各資料表的資料列建立一份新的資料庫。現在的資料庫沒有的資料表和欄位會略過 */
+export function buildFromTables(SQL: SqlJsStatic, tables: Record<string, Record<string, unknown>[]>): Uint8Array {
+  const db = new SQL.Database();
+  try {
+    initDatabase(wrapSqlJs(db));
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN;');
+    for (const [name, rows] of Object.entries(tables)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || !Array.isArray(rows)) continue;
+      const cols = new Set((db.exec(`PRAGMA table_info("${name}")`)[0]?.values ?? []).map((v) => String(v[1])));
+      if (cols.size === 0) continue;
+      db.exec(`DELETE FROM "${name}";`);
+      for (const row of rows) {
+        const keys = Object.keys(row ?? {}).filter((k) => cols.has(k));
+        if (keys.length === 0) continue;
+        db.run(
+          `INSERT INTO "${name}" (${keys.map((k) => `"${k}"`).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`,
+          keys.map((k) => cell(row[k])),
+        );
+      }
+    }
+    db.exec('COMMIT;');
+    db.exec('PRAGMA foreign_keys = ON;');
+    if (db.exec('SELECT COUNT(*) FROM stores')[0]?.values[0]?.[0] === 0) throw new InvalidBackupError('沒有門市資料');
+    return db.export();
+  } finally {
+    db.close();
+  }
 }
