@@ -125,6 +125,13 @@ describe('每日統計與人力指標', () => {
     const { gaps } = coverage(d, 0, [shift(1, d, 10, 21.5), shift(2, d, 12, 21.5)], basic);
     expect(gaps).toEqual([{ from: 10, to: 12, minCount: 1, need: 2 }]);
   });
+  it('草稿依實際缺額切分連續時段，包含 15 分鐘的交接', () => {
+    const entries = [shift(1, d, 10.25, 21.5), shift(2, d, 12, 21.5)];
+    expect(coverage(d, 0, entries, basic, undefined, 'exact').gaps).toEqual([
+      { from: 10, to: 10.25, minCount: 0, need: 2 },
+      { from: 10.25, to: 12, minCount: 1, need: 2 },
+    ]);
+  });
   it('特殊日的時段要求較多人力', () => {
     const special = { storeId: 1, date: d, name: '聖誕節', from: 14, to: 18, minStaff: 3, note: '' };
     const { gaps, slots } = coverage(d, 0, [shift(1, d, 10, 21.5), shift(2, d, 10, 21.5)], basic, special);

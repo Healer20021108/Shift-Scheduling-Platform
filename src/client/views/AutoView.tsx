@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DISTRIBUTIONS, type Distribution, effectiveAvailability, employeeLimits, isPlain, type ProposedShift } from '../../shared/autoschedule';
-import { applyDayAction, reviewPreview, type DayAction } from '../../shared/dayEdit';
-import { isWorking, shortName } from '../../shared/calc';
+import { applyDayAction, projectEntries, reviewPreview, type DayAction } from '../../shared/dayEdit';
+import { coverage, isWorking, shortName } from '../../shared/calc';
 import { WEEKDAY_ZH, addDays, isValidDate, isWeekend, shortDate, startOfWeek, todayLocal, weekDates } from '../../shared/dates';
 import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
 import { SHIFT_PREFERENCE_LABEL, type Availability, type DayAvailability, type Employee, type Entry, type SpecialDay } from '../../shared/types';
@@ -14,6 +14,7 @@ import { OFF_LABEL } from '../components/shift';
 import { SpecialBadge, dateRangeLabel, specialNeedText } from '../components/specialDays';
 import { Empty, Icon, Modal } from '../components/ui';
 import { PreferenceChip } from '../components/shiftPreference';
+import { CoverageMini, CoverageGuides, coverageScale } from '../components/CoverageMini';
 import { DayEditor } from './DayEditor';
 
 interface AvTarget {
@@ -717,6 +718,60 @@ function AvailabilityEditor({
   );
 }
 
+function DraftCoverage({ preview, dates, fmt, busy, onOpenDay }: {
+  preview: AutoPreview;
+  dates: string[];
+  fmt: TimeFormat;
+  busy: boolean;
+  onOpenDay: (date: string) => void;
+}) {
+  const days = useMemo(() => {
+    const { context, shifts, replacedIds } = preview;
+    const entries = projectEntries(context, shifts, replacedIds);
+    return dates.map((date, d) => coverage(date, d, entries, context.settings, context.specialDays.find((s) => s.date === date), 'exact'));
+  }, [preview, dates]);
+  const scale = coverageScale(days);
+  const shortDays = days.filter((day) => day.gaps.length).length;
+  return (
+    <section className="draft-coverage" aria-label="草稿人力分布">
+      <div className="action-group">
+        <b>人力分布</b>
+        <strong aria-live="polite" style={{ color: shortDays ? 'var(--red)' : 'var(--ok)' }}>
+          {shortDays ? `${shortDays} 天缺人` : '各時段人數充足'}
+        </strong>
+        <small className="muted">紅色代表人數不足，點日期可調整。含外援，不含外派及訓練。</small>
+      </div>
+      <div className="draft-days">
+        {days.map(({ slots, gaps, end }, d) => (
+          <button type="button" className="draft-day" key={dates[d]} disabled={busy} onClick={() => onOpenDay(dates[d])}>
+            <b>{shortDate(dates[d])}（{WEEKDAY_ZH[d]}）</b>
+            {slots.length ? (
+              <>
+                <div className="coverage-big">
+                  <div className="coverage-scale" style={{ height: scale.height }}>
+                    <CoverageGuides peak={scale.peak} labels />
+                  </div>
+                  <CoverageMini slots={slots} gaps={gaps} fmt={fmt} scale={scale} />
+                  <div className="coverage-axis">
+                    <span>{formatTime(slots[0].time, fmt)}</span>
+                    <span>{formatTime(end, fmt)}</span>
+                  </div>
+                </div>
+                {gaps.length ? gaps.map((gap) => (
+                  <div className="draft-gap" key={gap.from}>
+                    <span>{formatTime(gap.from, fmt)}–{formatTime(gap.to, fmt)}</span>
+                    <strong>缺 {gap.need - gap.minCount} 人</strong>
+                  </div>
+                )) : <span className="draft-ok">人數充足</span>}
+              </>
+            ) : <span className="muted">公休</span>}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function PreviewPanel({
   preview,
   employees,
@@ -819,6 +874,8 @@ function PreviewPanel({
           )}
         </div>
       )}
+
+      <DraftCoverage preview={preview} dates={dates} fmt={fmt} busy={busy} onOpenDay={onOpenDay} />
 
       <div className="preview-day-bar no-print" role="group" aria-label="單日調整">
         <span className="label">{preview.blank ? '逐日排班' : '單日調整'}</span>
