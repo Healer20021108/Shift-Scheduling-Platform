@@ -35,7 +35,7 @@ interface AppState {
 
 const Ctx = createContext<AppState | null>(null);
 
-const STORE_KEY = 'shift.storeId';
+export const STORE_KEY = 'shift.storeId';
 const TIME_KEY = 'shift.timeFormat';
 
 export function AppProvider({ children }: { children: ReactNode }) {

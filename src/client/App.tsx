@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState } from 'react';
-import { useApp } from './context';
+import { STORE_KEY, useApp } from './context';
+import { FirstUseGuide } from './components/FirstUseGuide';
 import { useHashRoute, type Route } from './hooks';
 import { Icon, Modal } from './components/ui';
 import { WeekView } from './views/WeekView';
@@ -18,11 +19,20 @@ const NAV: { view: Route['view']; href: string; label: string; icon: string }[] 
   { view: 'settings', href: '#/settings', label: '設定', icon: 'settings' },
 ];
 
+const GUIDE_KEY = 'shift.guideSeen';
+
 export function App() {
   const { ready, loadError, stores, store, selectStore, authRequired, canEdit, logout, toasts } = useApp();
   const route = useHashRoute();
   // 員工的可上班月曆屬於「員工」頁
   const navView = route.view === 'calendar' ? 'employees' : route.view;
+  const [guideOpen, setGuideOpen] = useState(() =>
+    !localStorage.getItem(GUIDE_KEY) && !localStorage.getItem(STORE_KEY) &&
+    !(route.view === 'employees' && route.startAdding));
+  function closeGuide() {
+    localStorage.setItem(GUIDE_KEY, '1');
+    setGuideOpen(false);
+  }
   const [loginOpen, setLoginOpen] = useState(false);
 
   // 切換頁面或門市時，從主要操作開始。指定的設定區塊稍後會自行定位。
@@ -98,7 +108,7 @@ export function App() {
         {route.view === 'auto' && <AutoView date={route.date} />}
         {route.view === 'employees' && <EmployeesView startAdding={route.startAdding} />}
         {route.view === 'calendar' && <AvailabilityView employeeId={route.employeeId} month={route.month} />}
-        {route.view === 'settings' && <SettingsView section={route.section} />}
+        {route.view === 'settings' && <SettingsView section={route.section} onGuide={() => setGuideOpen(true)} />}
       </main>
 
       <nav className="bottomnav no-print">
@@ -118,6 +128,7 @@ export function App() {
         ))}
       </div>
 
+      {guideOpen && <FirstUseGuide key={String(canEdit)} canEdit={canEdit} onClose={closeGuide} />}
       {loginOpen && <LoginDialog onClose={() => setLoginOpen(false)} />}
     </div>
   );
