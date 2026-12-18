@@ -149,7 +149,7 @@ describe('週班表匯出 Excel：版面和店裡的 WEEKLY 工作表一樣', ()
     expect(val(manual, 'D18')).toBeNull();
   });
 
-  it('排班日的空格依可上班月曆補 OFF，整天未排班與支援空格留白', () => {
+  it('員工空格依可上班月曆補 OFF，整天未排班也顯示，支援空格留白', () => {
     const input = sample();
     input.entries = [makeShift(1, MON, 10, 18), makeShift(1, day(1), 10, 18)];
     input.availability = [{ storeId: 1, employeeId: 2, date: MON, kind: 'none', from: null, to: null }];
@@ -158,7 +158,8 @@ describe('週班表匯出 Excel：版面和店裡的 WEEKLY 工作表一樣', ()
     expect(at(auto, 'D18')!.style.color).toBe(COLORS.red);
     expect(val(auto, 'I18')).toBe('OFF');
     expect(at(auto, 'I18')!.style.color).toBe(COLORS.black);
-    expect(val(auto, 'N18')).toBeNull();
+    expect(val(auto, 'N18')).toBe('OFF');
+    expect(at(auto, 'N18')!.style.color).toBe(COLORS.black);
     expect(val(auto, 'D19')).toBeNull();
     expect(input.entries).toHaveLength(2);
   });

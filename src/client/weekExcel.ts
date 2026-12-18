@@ -231,7 +231,6 @@ function weekLayout(input: WeekExcelInput) {
   const hoursByDay: { row: number; hours: number; training: boolean; guest: boolean }[][] = DAYS.map(() => []);
 
   const unavailable = new Set(input.availability?.filter((a) => a.kind === 'none').map((a) => `${a.employeeId}|${a.date}`));
-  const scheduled = new Set(entries.filter(isWorking).map((e) => e.date));
 
   // 值班欄位可手填中文或英文名。同名時不猜測，避免把標記加到另一位員工。
   const dutyId = (name: string) => {
@@ -299,8 +298,7 @@ function weekLayout(input: WeekExcelInput) {
       } else if (emp) {
         const eligible = emp.active && (!emp.hireDate || emp.hireDate <= dates[d]);
         const requested = e ? e.type === 'off_request' : unavailable.has(`${emp.id}|${dates[d]}`);
-        // 未開始排班的日期不推定為全員排休。
-        if (e || (eligible && (requested || scheduled.has(dates[d])))) {
+        if (e || eligible) {
           cells[1] = 'OFF';
           midBold = true;
           midColor = requested ? COLORS.red : COLORS.black;
