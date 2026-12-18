@@ -1577,9 +1577,37 @@ tfoot tr.strong td {
   font-size: 11px;
   color: var(--muted);
 }
-.coverage-big .coverage-mini {
-  height: 36px;
+.week-coverage,
+.coverage-scale {
+  position: relative;
   padding: 0;
+}
+.coverage-scale {
+  display: flex;
+  align-items: center;
+}
+.coverage-guide {
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1px dashed #425979;
+  pointer-events: none;
+}
+.coverage-label {
+  position: absolute;
+  right: 0;
+  transform: translateY(50%);
+  font-size: 11px;
+  line-height: 1;
+  color: #425979;
+}
+.coverage-big {
+  position: relative;
+  padding-left: 30px;
+}
+.coverage-big .coverage-scale {
+  position: absolute;
+  left: 0;
+  width: 24px;
 }
 .coverage-axis {
   display: flex;

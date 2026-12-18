@@ -473,16 +473,37 @@ interface SubProps {
   goWeek: (offset: number) => void;
 }
 
-function CoverageMini({ slots, fmt, gaps }: { slots: CoverageSlot[]; fmt: TimeFormat; gaps: CoverageGap[] }) {
+// 七天共用刻度，讓同一高度的虛線都代表相同人數。
+function coverageScale(coverages: { slots: CoverageSlot[] }[]) {
+  const peak = Math.max(4, ...coverages.flatMap(({ slots }) => slots.map((s) => s.count)));
+  const height = Math.max(56, peak * 13);
+  return { peak, height };
+}
+
+function CoverageGuides({ peak, labels }: { peak: number; labels?: boolean }) {
+  return [1, 2, 3].map((count) => (
+    <div key={count} className={labels ? 'coverage-label' : 'coverage-guide'} style={{ bottom: `${count / peak * 100}%` }}>
+      {labels && `${count}人`}
+    </div>
+  ));
+}
+
+function CoverageMini({ slots, fmt, gaps, scale }: {
+  slots: CoverageSlot[];
+  fmt: TimeFormat;
+  gaps: CoverageGap[];
+  scale: ReturnType<typeof coverageScale>;
+}) {
   if (!slots.length) return <span className="muted">公休</span>;
-  const max = Math.max(...slots.map((s) => Math.max(s.count, s.need)), 1);
   const title = gaps.length
     ? `人力不足：${gaps.map((g) => `${formatTime(g.from, fmt)}–${formatTime(g.to, fmt)}（${g.minCount} 人，需要 ${g.need} 人）`).join('、')}`
     : '每個時段人力都足夠';
   return (
-    <div className="coverage-mini" title={title} aria-label={title}>
+    <div className="coverage-mini week-coverage" title={title} aria-label={title} style={{ height: scale.height }}>
+      <CoverageGuides peak={scale.peak} />
       {slots.map((s) => (
-        <span key={s.time} className={s.count < s.need ? 'low' : ''} style={{ height: `${Math.max(8, (s.count / max) * 100)}%` }} />
+        <span key={s.time} className={s.count < s.need ? 'low' : ''} title={`${formatTime(s.time, fmt)} · ${s.count} 人（需要 ${s.need} 人）`}
+          style={{ height: s.count ? `${s.count / scale.peak * 100}%` : s.need ? 3 : 0 }} />
       ))}
     </div>
   );
@@ -490,6 +511,7 @@ function CoverageMini({ slots, fmt, gaps }: { slots: CoverageSlot[]; fmt: TimeFo
 
 function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote, openDay, goWeek }: SubProps) {
   const today = todayLocal();
+  const scale = coverageScale(view.coverages);
   // 平板上整週放得下時，左右滑動換週；表格需要左右捲動時則照常捲動
   const wrapRef = useRef<HTMLDivElement>(null);
   useSwipe(wrapRef, { prev: () => goWeek(-1), next: () => goWeek(1) });
@@ -638,10 +660,15 @@ function WeekTable({ view, dates, settings, fmt, canEdit, openCell, openNote, op
             <td className="total-col">{formatHours(view.metrics.scheduledHours)}</td>
           </tr>
           <tr className="no-print">
-            <th className="sticky-col" title="含開收店及外援，不含外派與教育訓練">人力分布</th>
+            <th className="sticky-col" title="含開收店及外援，不含外派與教育訓練">
+              <div className="coverage-scale" style={{ height: scale.height }}>
+                人力分布
+                <CoverageGuides peak={scale.peak} labels />
+              </div>
+            </th>
             {view.coverages.map((c, i) => (
               <td key={dates[i]}>
-                <CoverageMini slots={c.slots} gaps={c.gaps} fmt={fmt} />
+                <CoverageMini scale={scale} slots={c.slots} gaps={c.gaps} fmt={fmt} />
               </td>
             ))}
             <td className="total-col" />
@@ -707,6 +734,7 @@ function PhoneWeek({
   const summary = view.summaries[i];
   const duty = view.duties[i];
   const cov = view.coverages[i];
+  const scale = coverageScale(view.coverages);
   const note = view.notes.get(day);
   const bh = settings.businessHours[weekdayIndex(day)];
   const axisFrom = Math.min(7, Math.floor(bh?.open ?? 7) - 1);
@@ -790,7 +818,10 @@ function PhoneWeek({
             </div>
             {cov.slots.length > 0 && (
               <div className="coverage-big">
-                <CoverageMini slots={cov.slots} gaps={cov.gaps} fmt={fmt} />
+                <div className="coverage-scale" style={{ height: scale.height }}>
+                  <CoverageGuides peak={scale.peak} labels />
+                </div>
+                <CoverageMini scale={scale} slots={cov.slots} gaps={cov.gaps} fmt={fmt} />
                 <div className="coverage-axis">
                   <span>{formatTime(cov.slots[0].time, fmt)}</span>
                   <span>含開收店，不含外派與訓練</span>
