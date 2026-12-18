@@ -134,12 +134,42 @@ describe('週班表匯出 Excel：版面和店裡的 WEEKLY 工作表一樣', ()
     expect(val(sheet, 'AG17')).toBeNull();
   });
 
+  it('未手動標記時依早晚值班補標記，已指定清帳時不重複指派', () => {
+    const input = sample();
+    input.entries = [makeShift(1, MON, 10, 18.5), makeShift(2, MON, 18, 22)];
+    input.duties[0] = { early: 'Emily', late: '凱莉' };
+    const auto = buildWeekSheet(input);
+    expect(val(auto, 'D17')).toBe('交班');
+    expect(at(auto, 'D17')!.style).toMatchObject({ fill: COLORS.handover, h: 'center', bold: true });
+    expect(val(auto, 'D18')).toBe('交班/清帳');
+    expect(at(auto, 'D18')!.style).toMatchObject({ fill: COLORS.cash, h: 'center', bold: true });
+    input.entries[0].tag = '清帳';
+    const manual = buildWeekSheet(input);
+    expect(val(manual, 'D17')).toBe('清帳');
+    expect(val(manual, 'D18')).toBeNull();
+  });
+
+  it('員工空格依可上班月曆補 OFF，整天未排班也顯示，支援空格留白', () => {
+    const input = sample();
+    input.entries = [makeShift(1, MON, 10, 18), makeShift(1, day(1), 10, 18)];
+    input.availability = [{ storeId: 1, employeeId: 2, date: MON, kind: 'none', from: null, to: null }];
+    const auto = buildWeekSheet(input);
+    expect(val(auto, 'D18')).toBe('OFF');
+    expect(at(auto, 'D18')!.style.color).toBe(COLORS.red);
+    expect(val(auto, 'I18')).toBe('OFF');
+    expect(at(auto, 'I18')!.style.color).toBe(COLORS.black);
+    expect(val(auto, 'N18')).toBe('OFF');
+    expect(at(auto, 'N18')!.style.color).toBe(COLORS.black);
+    expect(val(auto, 'D19')).toBeNull();
+    expect(input.entries).toHaveLength(2);
+  });
+
   it('夥伴畫休紅字 OFF、門市排休黑字 OFF、請假顯示備註', () => {
     expect(val(sheet, 'B18')).toBe('凱莉');
     expect(val(sheet, 'D18')).toBe('OFF');
     expect(at(sheet, 'D18')!.style.color).toBe(COLORS.red);
     expect(val(sheet, 'I18')).toBe('OFF');
-    expect(at(sheet, 'I18')!.style.color).toBeUndefined();
+    expect(at(sheet, 'I18')!.style.color).toBe(COLORS.black);
     expect(val(sheet, 'AH18')).toBe('請假 喪假');
     expect(['R18', 'S18', 'V18'].map((a) => val(sheet, a))).toEqual([12, '訓練', 4]);
     expect(at(sheet, 'R18')!.style.fill).toBe(COLORS.training);

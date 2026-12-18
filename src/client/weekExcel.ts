@@ -4,7 +4,7 @@
 import { entryHours, isWorking, shortName } from '../shared/calc';
 import { WEEKDAY_EN, WEEKDAY_ZH, weekDates } from '../shared/dates';
 import { formatTime } from '../shared/time';
-import type { BusinessHours, DayNote, Employee, Entry, SpecialDay, StoreSettings, WeekMeta } from '../shared/types';
+import type { Availability, BusinessHours, DayNote, Employee, Entry, SpecialDay, StoreSettings, WeekMeta } from '../shared/types';
 import { buildDaySheet } from './dayExcel';
 import { Sheet, colName, ref, workbookBytes, type CellStyle, type CellValue } from './xlsx';
 
@@ -16,6 +16,7 @@ export interface WeekExcelInput {
   employees: Employee[];
   /** 這週的班（其他日期會略過） */
   entries: Entry[];
+  availability?: Availability[];
   dayNotes: DayNote[];
   specialDays: SpecialDay[];
   meta: WeekMeta | null;
@@ -50,6 +51,7 @@ export const COLORS = {
   revenue: 'D7E4BD',
   changeLog: 'FFCCFF',
   red: 'FF0000',
+  black: '000000',
   white: 'FFFFFF',
 } as const;
 
@@ -228,7 +230,23 @@ function weekLayout(input: WeekExcelInput) {
   /** 每天有上班的格子：哪一列、工時、是不是教育訓練或外店支援 */
   const hoursByDay: { row: number; hours: number; training: boolean; guest: boolean }[][] = DAYS.map(() => []);
 
-  const personRow = (label: string, entryOf: (date: string) => Entry | undefined, guestName: string | null) => {
+  const unavailable = new Set(input.availability?.filter((a) => a.kind === 'none').map((a) => `${a.employeeId}|${a.date}`));
+
+  // 值班欄位可手填中文或英文名。同名時不猜測，避免把標記加到另一位員工。
+  const dutyId = (name: string) => {
+    const matches = input.employees.filter((emp) => name.trim() &&
+      [emp.nameZh.trim(), emp.nameEn.trim()].includes(name.trim()));
+    return matches.length === 1 ? matches[0].id : undefined;
+  };
+  const duties = input.duties.map(({ early, late }, d) => {
+    const tagged = entries.filter((e) => e.date === dates[d] && e.employeeId !== null && isWorking(e) &&
+      !e.training && !e.location.trim() && e.tag);
+    return {
+      early: tagged.some((e) => e.tag.includes('交班') && !e.tag.includes('清帳')) ? undefined : dutyId(early),
+      late: tagged.some((e) => e.tag.includes('清帳')) ? undefined : dutyId(late),
+    };
+  });
+  const personRow = (label: string, entryOf: (date: string) => Entry | undefined, guestName: string | null, emp?: Employee) => {
     labelCell(row, label, { fill: COLORS.name });
     const refs: string[] = [];
     let total = 0;
@@ -266,20 +284,33 @@ function weekLayout(input: WeekExcelInput) {
           cells[1] = e.tag || '訓練';
           fill = COLORS.training;
         } else {
-          cells[1] = e.tag || null;
-          midFill = tagFill(e.tag);
+          const duty = duties[d];
+          const inferred = duty?.late === e.employeeId ? '交班/清帳' : duty?.early === e.employeeId ? '交班' : '';
+          const tag = e.tag.trim() || inferred;
+          cells[1] = tag || null;
+          midFill = tagFill(tag);
           midBold = !!midFill;
         }
         hoursByDay[d].push({ row, hours: h, training: e.training, guest: guestName !== null });
         total += h;
-      } else if (e) {
-        const label = e.type === 'leave' ? '請假' : 'OFF';
-        cells[1] = e.note.trim() ? `${label} ${e.note.trim()}` : label;
-        midBold = e.type !== 'leave';
-        if (e.type === 'off_request') midColor = COLORS.red;
+      } else if (e?.type === 'leave') {
+        cells[1] = ['請假', e.note.trim()].filter(Boolean).join(' ');
+      } else if (emp) {
+        const eligible = emp.active && (!emp.hireDate || emp.hireDate <= dates[d]);
+        const requested = e ? e.type === 'off_request' : unavailable.has(`${emp.id}|${dates[d]}`);
+        if (e || eligible) {
+          cells[1] = 'OFF';
+          midBold = true;
+          midColor = requested ? COLORS.red : COLORS.black;
+        }
       }
       sheet.set(row, start(d), cells[0], { left: T, top: T, bottom: T, h: 'center', fill });
-      sheet.set(row, mid(d), cells[1], { top: T, bottom: T, h: 'center', fill: midFill ?? fill, color: midColor, bold: midBold });
+      // 組合標記須留在上下班時間之間，避免縮放列印時文字蓋到兩側數字。
+      const combined = midFill && typeof cells[1] === 'string' && cells[1].length >= 5;
+      sheet.set(row, mid(d), cells[1], {
+        top: T, bottom: T, h: 'center', v: 'center', fill: midFill ?? fill,
+        color: midColor, bold: midBold, size: combined ? 12 : undefined,
+      });
       sheet.set(row, end(d), cells[2], { right: T, top: T, bottom: T, h: 'center', fill });
       sheet.set(row, spanCol(d), cells[3], { ...box, color: COLORS.white, numFmt: HOURS_FMT });
       sheet.set(row, hoursCol(d), cells[4], { ...box, numFmt: HOURS_FMT });
@@ -298,7 +329,7 @@ function weekLayout(input: WeekExcelInput) {
   }
   for (const emp of input.employees) {
     const name = shortName(emp);
-    personRow(emp.employmentType === 'FT' ? `${name} - ( FT )` : name, (date) => byEmp.get(`${emp.id}|${date}`), null);
+    personRow(emp.employmentType === 'FT' ? `${name} - ( FT )` : name, (date) => byEmp.get(`${emp.id}|${date}`), null, emp);
   }
   const firstGuest = row;
   const guests = [...new Set(entries.filter((e) => e.employeeId === null).map((e) => e.guestName ?? ''))].sort();
