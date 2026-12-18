@@ -204,6 +204,13 @@ describe('API', () => {
 
     // 自己排的班：只檢查不排；自動排班時保留
     const mine = { employeeId: ids[0], date: weekStart, start: 10, end: 16 };
+    const single = await call('POST', url + '/auto-schedule', {
+      weekStart, fixed: [mine], onlyDay: 1, distribution: Array(7).fill('compact'), seed: 7,
+    }, token);
+    expect(single.data.shifts.length).toBeGreaterThan(1);
+    expect(single.data.shifts.filter((x: { date: string }) => x.date !== '2028-06-06')).toEqual([mine]);
+    expect((await call('POST', url + '/auto-schedule', { weekStart, onlyDay: 7 }, token)).status).toBe(400);
+    expect((await call('POST', url + '/auto-schedule', { weekStart, distribution: ['invalid'] }, token)).status).toBe(400);
     const checked = await call('POST', url + '/auto-schedule', { weekStart, blank: true, fixed: [mine] }, token);
     expect(checked.data.shifts).toEqual([mine]);
     expect(checked.data.employees.find((e: { employeeId: number }) => e.employeeId === ids[0]).hours).toBeGreaterThan(0);

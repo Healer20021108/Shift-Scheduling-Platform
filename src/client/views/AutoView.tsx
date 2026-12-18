@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { effectiveAvailability, employeeLimits, isPlain, type ProposedShift } from '../../shared/autoschedule';
+import { DISTRIBUTIONS, type Distribution, effectiveAvailability, employeeLimits, isPlain, type ProposedShift } from '../../shared/autoschedule';
 import { applyDayAction, reviewPreview, type DayAction } from '../../shared/dayEdit';
 import { isWorking, shortName } from '../../shared/calc';
 import { WEEKDAY_ZH, addDays, isValidDate, isWeekend, shortDate, startOfWeek, todayLocal, weekDates } from '../../shared/dates';
@@ -35,6 +35,9 @@ export function AutoView({ date }: { date: string | null }) {
   const [specials, setSpecials] = useState<SpecialDay[]>([]);
   const [editing, setEditing] = useState<AvTarget | null>(null);
   const [mode, setMode] = useState<'keep' | 'replace'>('keep');
+  const [weekly, setWeekly] = useState<Distribution>('balanced');
+  const [daily, setDaily] = useState<Partial<Record<number, Distribution>>>({});
+  const distribution = dates.map((_, d) => daily[d] ?? weekly);
   const [preview, setPreview] = useState<AutoPreview | null>(null);
   /** 自動排出來、還沒手動調整的版本（復原用） */
   const [base, setBase] = useState<AutoPreview | null>(null);
@@ -57,6 +60,8 @@ export function AutoView({ date }: { date: string | null }) {
 
   useEffect(() => {
     setMode('keep');
+    setWeekly('balanced');
+    setDaily({});
     setEntries(null);
     setPreview(null);
     setBase(null);
@@ -103,14 +108,30 @@ export function AutoView({ date }: { date: string | null }) {
    * blank：不自動排班，只檢查；fixed：使用者自己排的班，自動排班時保留。
    * draftBlank：草稿是不是還沒自動排過（預設同 blank）；keepBase：「復原這天」仍回到上次排出來的樣子。
    */
-  async function request(opts: { blank: boolean; fixed?: ProposedShift[]; manual?: string[]; draftBlank?: boolean; keepBase?: boolean }) {
+  async function request(opts: { blank: boolean; onlyDay?: number; fixed?: ProposedShift[]; manual?: string[]; draftBlank?: boolean; keepBase?: boolean }) {
     const id = reqId.current;
     setBusy(true);
-    const r = await run(() => api.autoSchedule(store!.id, weekStart, mode, undefined, { blank: opts.blank, fixed: opts.fixed }));
+    const r = await run(() => api.autoSchedule(store!.id, weekStart, mode, undefined, { blank: opts.blank, fixed: opts.fixed, distribution, onlyDay: opts.onlyDay }));
     if (id !== reqId.current) return;
     setBusy(false);
     if (!r) return;
+    if (opts.onlyDay !== undefined && preview && r.revision !== preview.revision) {
+      notify('班表或排班條件已變更，請重新確認整週草稿。', 'error');
+      return;
+    }
     const draft: AutoPreview = { ...r, blank: opts.draftBlank ?? opts.blank, manual: opts.manual ?? [] };
+    if (opts.onlyDay !== undefined && base) {
+      const day = dates[opts.onlyDay];
+      const onDay = (k: string) => k.endsWith(`|${day}`);
+      draft.editedDays = preview?.editedDays?.filter((d) => d !== day);
+      setBase({
+        ...draft,
+        shifts: [...base.shifts.filter((x) => x.date !== day), ...draft.shifts.filter((x) => x.date === day)],
+        manual: [...(base.manual ?? []).filter((k) => !onDay(k)), ...(draft.manual ?? []).filter(onDay)],
+      });
+      setPreview(draft);
+      return;
+    }
     setPreview(draft);
     setBase((b) => (opts.keepBase && b ? { ...draft, shifts: b.shifts, manual: b.manual } : draft));
   }
@@ -128,11 +149,12 @@ export function AutoView({ date }: { date: string | null }) {
   }
 
   /** 自動排班：保留使用者自己排的班，只排其餘的空缺 */
-  function autoFill() {
+  function autoFill(onlyDay?: number) {
     setDayEdit(null);
     const manual = new Set(preview?.manual ?? []);
-    const fixed = (preview?.shifts ?? []).filter((x) => manual.has(`${x.employeeId}|${x.date}`));
-    return request({ blank: false, fixed, manual: [...manual] });
+    const fixed = (preview?.shifts ?? []).filter((x) =>
+      (onlyDay !== undefined && x.date !== dates[onlyDay]) || manual.has(`${x.employeeId}|${x.date}`));
+    return request({ blank: false, onlyDay, fixed, manual: [...manual] });
   }
 
   function clearDraft() {
@@ -206,6 +228,7 @@ export function AutoView({ date }: { date: string | null }) {
   }
 
   const label = `${weekStart.replaceAll('-', '/')} – ${shortDate(dates[6])}`;
+  const dailyCount = Object.values(daily).filter(Boolean).length;
   const manualKeys = new Set(hasDraft ? (preview?.manual ?? []) : []);
   const manualCount = hasDraft ? (preview?.shifts ?? []).filter((x) => manualKeys.has(`${x.employeeId}|${x.date}`)).length : 0;
 
@@ -267,6 +290,37 @@ export function AutoView({ date }: { date: string | null }) {
                 <span className="hint">登入管理者後才能排班。</span>
               )}
             </div>
+            {canEdit && (
+              <div className="distribution">
+                <div className="action-group">
+                  <label htmlFor="week-distribution"><b>整週排班偏好</b></label>
+                  <select id="week-distribution" value={weekly} disabled={busy}
+                    onChange={(e) => setWeekly(e.target.value as Distribution)}>
+                    {Object.entries(DISTRIBUTIONS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                  {dailyCount > 0 && <button className="btn small" disabled={busy} onClick={() => setDaily({})}>全部跟隨整週</button>}
+                </div>
+                <p className="hint">「更多人有班」盡量讓不同員工分到班。「集中排班」優先由一人連續上完，能不拆班就不拆。調整後按「自動排班」產生新草稿。</p>
+                <details className="advanced-settings">
+                  <summary>按日期調整<small>{dailyCount ? `${dailyCount} 天已另設偏好` : '預設跟隨整週'}</small></summary>
+                  <div className="distribution-days">
+                    {dates.map((date, d) => (
+                      <div className="field" key={date}>
+                        <label htmlFor={`distribution-${d}`}>{shortDate(date)}（{WEEKDAY_ZH[d]}）</label>
+                        <select id={`distribution-${d}`} value={daily[d] ?? ''} disabled={busy}
+                          onChange={(e) => setDaily({ ...daily, [d]: (e.target.value || undefined) as Distribution | undefined })}>
+                          <option value="">跟隨整週</option>
+                          {Object.entries(DISTRIBUTIONS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                        </select>
+                        {hasDraft && !preview.blank && (
+                          <button className="btn small" disabled={busy} onClick={() => autoFill(d)}>只重排這天</button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              </div>
+            )}
             {specials.length > 0 && (
               <ul className="special-week no-print">
                 {specials.map((sp) => (
@@ -732,6 +786,9 @@ function PreviewPanel({
         <div className="preview-stats">
           <span>
             <b>{preview.shifts.length}</b> 個新班
+          </span>
+          <span>
+            <b>{preview.employees.filter((emp) => emp.hours > 0).length}</b> 人有班
           </span>
           <span>
             已排總工時 <b>{formatHours(metrics.scheduledHours)}</b>

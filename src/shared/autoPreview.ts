@@ -1,4 +1,4 @@
-import { autoSchedule, isPlain, type AutoScheduleResult, type ProposedShift } from './autoschedule';
+import { autoSchedule, isPlain, type Distribution, type AutoScheduleResult, type ProposedShift } from './autoschedule';
 import { previewTotals, proposedEntry, type PreviewTotals, type ScheduleContext } from './dayEdit';
 
 /** 供預覽比對資料是否異動，使用在 Node、瀏覽器與 Cloudflare 都可同步計算的 FNV-1a。 */
@@ -10,6 +10,8 @@ export function scheduleRevision(data: unknown): string {
 }
 
 export interface AutoPreviewOptions {
+  distribution?: Distribution[];
+  onlyDay?: number;
   storeId: number;
   mode: 'keep' | 'replace';
   seed: number;
@@ -42,6 +44,8 @@ export function buildAutoPreview(inputs: ScheduleContext, opts: AutoPreviewOptio
     mode,
     seed,
     timeLimitMs: opts.timeLimitMs ?? 1500,
+    distribution: opts.distribution,
+    onlyDay: opts.onlyDay,
     evaluateOnly: blank,
   });
   const shifts = [...fixed, ...result.shifts];

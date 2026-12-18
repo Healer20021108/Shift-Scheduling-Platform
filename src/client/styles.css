@@ -2160,6 +2160,23 @@ td.av-off.off-leave,
   font-size: 13px;
 }
 
+.distribution .action-group select {
+  width: auto;
+  color: var(--navy);
+}
+.distribution .hint {
+  margin: 8px 0;
+}
+.distribution-days {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+.distribution-days label {
+  font-size: 13px;
+  font-weight: 600;
+}
 .mode-options {
   display: grid;
   grid-template-columns: 1fr 1fr;

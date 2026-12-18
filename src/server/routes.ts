@@ -1,7 +1,7 @@
 import { Router, type Request } from 'express';
 import { settingsError } from '../shared/settings';
 import { autoBreak } from '../shared/calc';
-import { isPlain, type ProposedShift } from '../shared/autoschedule';
+import { DISTRIBUTIONS, isPlain, type ProposedShift } from '../shared/autoschedule';
 import { buildAutoPreview, scheduleRevision } from '../shared/autoPreview';
 import { addDays, diffDays, isValidDate, isValidMonth, monthDates, weekdayIndex } from '../shared/dates';
 import {
@@ -580,7 +580,15 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>, { 
     const fixed = parseDraftShifts(req.body?.fixed, s.id, weekStart);
     // Cloudflare 免費版每次請求的 CPU 時間很短，由瀏覽器自己算（見 client/autoCompute.ts）
     if (!serverCompute) throw new HttpError(501, '自動排班改在瀏覽器計算，請重新整理頁面');
-    res.json(buildAutoPreview(scheduleInputs(s, weekStart), { storeId: s.id, mode, seed, blank: req.body?.blank === true, fixed }));
+    const { distribution, onlyDay } = req.body ?? {};
+    if (onlyDay !== undefined && (!Number.isInteger(onlyDay) || onlyDay < 0 || onlyDay > 6)) {
+      throw new HttpError(400, '請選擇本週的日期');
+    }
+    if (distribution !== undefined && (!Array.isArray(distribution) || distribution.length !== 7 ||
+      distribution.some((v) => typeof v !== 'string' || !Object.hasOwn(DISTRIBUTIONS, v)))) {
+      throw new HttpError(400, '請提供週一到週日的七個排班偏好');
+    }
+    res.json(buildAutoPreview(scheduleInputs(s, weekStart), { storeId: s.id, mode, seed, distribution, onlyDay, blank: req.body?.blank === true, fixed }));
   });
 
   /** 週班表的單日調整：可上班時間、前後週的班等，前端用來列出誰可以上班 */
