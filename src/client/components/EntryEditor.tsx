@@ -88,7 +88,7 @@ export function EntryEditor({
   const noteField = (
     <label className="field">
       <span>備註</span>
-      <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如：14:00 休息、訂甜甜圈" />
+      <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如：14:00 休息、補星圖卡" />
     </label>
   );
 
@@ -155,7 +155,7 @@ export function EntryEditor({
         {isGuest ? (
           <label className="field">
             <span>支援人員姓名</span>
-            <input value={guestName} onChange={(e) => setGuestName(e.target.value)} placeholder="例如：Amy（中和店）" autoFocus list="guest-list" />
+            <input value={guestName} onChange={(e) => setGuestName(e.target.value)} placeholder="例如：Halo（星塵站）" autoFocus list="guest-list" />
             <datalist id="guest-list">
               {guestNames.map((g) => (
                 <option key={g} value={g} />

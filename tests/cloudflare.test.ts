@@ -45,7 +45,7 @@ describe('Cloudflare 免費版：Durable Object 的 SQLite', () => {
     const repo = createRepo(initDatabase(wrapDoSql(fakeStorage())));
     seedIfEmpty(repo, true);
     const store = repo.listStores()[0];
-    expect(store.name).toBe('示範門市');
+    expect(store.name).toBe('星雲站（示範門市）');
     const employees = repo.listEmployees(store.id, true);
     expect(employees.length).toBeGreaterThan(5);
     const e = repo.saveEntry({ storeId: store.id, date: '2030-01-07', employeeId: employees[0].id, guestName: null, type: 'shift', start: 9, end: 17, breakHours: null, tag: '交班', location: '', training: false, note: '' });
@@ -66,7 +66,7 @@ describe('Cloudflare 免費版：Durable Object 的 SQLite', () => {
         throw new Error('失敗');
       }),
     ).toThrow('失敗');
-    expect(repo.listStores().map((s) => s.name)).toEqual(['示範門市', '雲端']);
+    expect(repo.listStores().map((s) => s.name)).toEqual(['星雲站（示範門市）', '雲端']);
     const { id: _id, ...template } = repo.listEmployees(demo.id, true)[0];
     void _id;
     const emp = repo.saveEmployee({ ...template, storeId: store.id, nameZh: '甲' });

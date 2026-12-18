@@ -53,19 +53,19 @@ describe('雲端同步：店名與密碼', () => {
     expect(normalizeStoreName('  Ｙulon  City ')).toBe('yulon city');
     expect(storeNameError('   ')).toBe('請輸入店名');
     expect(storeNameError('x'.repeat(41))).toContain('最多');
-    expect(storeNameError('裕隆城')).toBeNull();
+    expect(storeNameError('星雲站')).toBeNull();
     expect(passwordError('12345')).toContain('至少');
     expect(passwordError('123456')).toBeNull();
   });
 
   it('金鑰由店名和密碼算出，伺服器拿不到密碼', async () => {
-    const a = await deriveSyncKey('裕隆城', 'secret-1');
+    const a = await deriveSyncKey('星雲站', 'secret-1');
     expect(a).toMatch(/^[0-9a-f]{64}$/);
     expect(a).not.toContain('secret');
-    expect(await deriveSyncKey(' 裕隆城 ', 'secret-1')).toBe(a);
-    expect(await deriveSyncKey('裕隆城', 'secret-2')).not.toBe(a);
+    expect(await deriveSyncKey(' 星雲站 ', 'secret-1')).toBe(a);
+    expect(await deriveSyncKey('星雲站', 'secret-2')).not.toBe(a);
     // 同一個密碼在不同店名得到不同金鑰
-    expect(await deriveSyncKey('信義店', 'secret-1')).not.toBe(a);
+    expect(await deriveSyncKey('星環站', 'secret-1')).not.toBe(a);
   });
 });
 
@@ -73,7 +73,7 @@ describe('雲端同步：一個店名的雲端資料', () => {
   const setup = () => {
     let t = Date.UTC(2026, 11, 17);
     const account = createSyncAccount(wrapDoSql(fakeStorage()), () => t);
-    const call = (r: Partial<SyncRequest> & { method: string; path: string }) => account.handle({ storeName: '裕隆城', ...r });
+    const call = (r: Partial<SyncRequest> & { method: string; path: string }) => account.handle({ storeName: '星雲站', ...r });
     return { call, advance: (ms: number) => (t += ms) };
   };
   const key = (n: number) => String(n).repeat(64).slice(0, 64);
@@ -85,7 +85,7 @@ describe('雲端同步：一個店名的雲端資料', () => {
     expect(created.status).toBe(201);
     const { token, version, name } = created.json as { token: string; version: number; name: string };
     expect(version).toBe(0);
-    expect(name).toBe('裕隆城');
+    expect(name).toBe('星雲站');
     expect((await call({ method: 'POST', path: '/create', json: { key: key(2) } })).status).toBe(409);
 
     // 沒登入不能讀寫

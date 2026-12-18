@@ -93,7 +93,7 @@ export interface DayOption {
   /** 可以的時間（已扣掉休息間隔、不能開收店等限制） */
   window: { from: number; to: number } | null;
   reason: string;
-  /** 例如「和 Amy 不能同班」 */
+  /** 例如「和 Halo 不能同班」 */
   notes: string[];
   weekHours: number;
   maxHours: number;

@@ -8,8 +8,8 @@ describe('Excel 數字格式（預覽用）', () => {
   it('匯出會用到的格式', () => {
     expect(formatNumber(8, '0.0')).toBe('8.0');
     expect(formatNumber(7.25, '0.0')).toBe('7.3');
-    expect(formatNumber(185000, '"NT$"#,##0')).toBe('NT$185,000');
-    expect(formatNumber(46986, '"$"#,##0')).toBe('$46,986');
+    expect(formatNumber(200000, '"NT$"#,##0')).toBe('NT$200,000');
+    expect(formatNumber(45600, '"$"#,##0')).toBe('$45,600');
     expect(formatNumber(0.18, '0.0%')).toBe('18.0%');
     expect(formatNumber(247.29, '#,##0')).toBe('247');
     expect(formatNumber(-64.79, '#,##0;-#,##0;0')).toBe('-65');
@@ -46,14 +46,14 @@ describe('Excel 版面預覽：和匯出的工作表一樣', () => {
   const settings = defaultSettings();
   settings.businessHours = [0, 1, 2, 3, 4, 5, 6].map(() => ({ open: 11, close: 21.5, closed: false }));
   const sheet = buildWeekSheet({
-    storeName: '新店裕隆誠',
+    storeName: '星雲站',
     settings,
     weekStart: '2026-12-14',
-    employees: [makeEmployee(1, { nameEn: 'Emily', employmentType: 'FT' }), makeEmployee(2, { nameEn: 'Kelly' })],
+    employees: [makeEmployee(1, { nameEn: 'Nova', employmentType: 'FT' }), makeEmployee(2, { nameEn: 'Comet' })],
     entries: [makeShift(1, '2026-12-14', 10, 18.5, { tag: '交班' }), makeOff(2, '2026-12-14', 'off_request')],
     dayNotes: [],
     specialDays: [],
-    meta: { storeId: 1, weekStart: '2026-12-14', revenueForecast: 185000, laborCostTarget: 46986, dutyManager: '', remarks: '' },
+    meta: { storeId: 1, weekStart: '2026-12-14', revenueForecast: 200000, laborCostTarget: 45600, dutyManager: '', remarks: '' },
     ft: { month: '2026-12', hours: 176, offDays: 9 },
     duties: [0, 1, 2, 3, 4, 5, 6].map(() => ({ early: '', late: '' })),
   });
@@ -84,7 +84,7 @@ describe('Excel 版面預覽：和匯出的工作表一樣', () => {
   it('合併範圍的左上角在隱藏欄時，內容畫在第一個看得到的格子', () => {
     // 預估週營業額 AJ2:AL2，AJ 是週日的班長欄（隱藏）
     expect(cell('AJ2')).toBeUndefined();
-    expect(cell('AK2')).toMatchObject({ text: 'NT$185,000', colSpan: 2 });
+    expect(cell('AK2')).toMatchObject({ text: 'NT$200,000', colSpan: 2 });
     expect(cell('AK2')!.style.background).toBe(`#${COLORS.revenue}`);
     // 「預估週營業額」AE2:AI2，AE 是週六的班長欄
     expect(cell('AF2')).toMatchObject({ text: '預估週營業額', colSpan: 4 });
@@ -92,8 +92,8 @@ describe('Excel 版面預覽：和匯出的工作表一樣', () => {
 
   it('顯示的文字和格式：金額、百分比、日期、工時', () => {
     expect(cell('H5')!.text).toBe('18.0%');
-    expect(cell('S5')!.text).toBe('$46,986');
-    expect(cell('H6')!.text).toBe('247');
+    expect(cell('S5')!.text).toBe('$45,600');
+    expect(cell('H6')!.text).toBe('240');
     expect(cell('C14')!.text).toBe('12/14');
     expect(['C17', 'D17', 'E17', 'G17'].map((k) => cell(k)!.text)).toEqual(['10', '交班', '18.5', '8.0']);
     expect(cell('D18')!.text).toBe('OFF');

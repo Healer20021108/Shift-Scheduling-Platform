@@ -10,7 +10,7 @@ import { Modal } from './ui';
 const money = (n: number | null) => (n === null ? '—' : `$${Math.round(n).toLocaleString('zh-TW')}`);
 const num = (n: number | null, digits = 0) => (n === null ? '—' : n.toLocaleString('zh-TW', { maximumFractionDigits: digits }));
 
-/** 金額輸入：'$185,000'、'185000' → 185000；空白 → null；格式不對 → NaN */
+/** 金額輸入：'$200,000'、'200000' → 200000；空白 → null；格式不對 → NaN */
 export function parseMoney(text: string): number | null {
   const raw = text.trim().replace(/^\$\s*/, '');
   if (raw === '') return null;
@@ -62,7 +62,7 @@ export function MetricsPanel({ meta, metrics, onSaved }: { meta: WeekMeta; metri
         <label className="field">
           <span>預估週營業額</span>
           {invalid && <small className="error-text">請輸入有效營業額</small>}
-          <input inputMode="numeric" aria-invalid={invalid} value={revenue} onChange={(e) => setRevenue(e.target.value)} placeholder="例如 185000" disabled={!canEdit} />
+          <input inputMode="numeric" aria-invalid={invalid} value={revenue} onChange={(e) => setRevenue(e.target.value)} placeholder="例如 200000" disabled={!canEdit} />
         </label>
         <label className="field">
           <span>人力成本目標</span>
@@ -83,7 +83,7 @@ export function MetricsPanel({ meta, metrics, onSaved }: { meta: WeekMeta; metri
         </label>
         <label className="field grow">
           <span>本週備註</span>
-          <input value={remarks} onChange={(e) => setRemarks(e.target.value)} disabled={!canEdit} placeholder="例如：交接表、信差袋記得繳回" />
+          <input value={remarks} onChange={(e) => setRemarks(e.target.value)} disabled={!canEdit} placeholder="例如：交接表、展示板記得繳回" />
         </label>
         {canEdit && dirty && (
           <button className="btn primary" onClick={save} disabled={invalid || costInvalid}>
@@ -193,11 +193,11 @@ export function DayNoteEditor({
         </label>
         <label className="field">
           <span>休息說明</span>
-          <input value={n.breakNote} onChange={set('breakNote')} placeholder="例如：Emily 14:00 休" />
+          <input value={n.breakNote} onChange={set('breakNote')} placeholder="例如：Nova 14:00 休" />
         </label>
         <label className="field">
           <span>工作分配</span>
-          <textarea rows={2} value={n.tasks} onChange={set('tasks')} placeholder="例如：Emily 訂甜甜圈／備品；Kelly 換錢" />
+          <textarea rows={2} value={n.tasks} onChange={set('tasks')} placeholder="例如：Nova 補星圖卡／備品；Comet 點貨" />
         </label>
       </div>
     </Modal>

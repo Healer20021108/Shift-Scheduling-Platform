@@ -181,7 +181,7 @@ export interface Entry {
   /** null 代表依門市規則自動計算 */
   breakHours: number | null;
   tag: string;
-  /** 有填代表到其他門市支援（例如「新光」） */
+  /** 有填代表到其他門市支援（例如「星環」） */
   location: string;
   training: boolean;
   note: string;
