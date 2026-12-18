@@ -51,7 +51,7 @@ export function navigate(hash: string, replace = false) {
 
 /** 正在輸入文字或開著對話框時，不處理快捷鍵與滑動 */
 function busyTarget(target: EventTarget | null): boolean {
-  if (document.querySelector('.modal-backdrop')) return true;
+  if (document.querySelector('.modal-backdrop, dialog[open]')) return true;
   return target instanceof Element && !!target.closest('input, select, textarea, [contenteditable="true"]');
 }
 

@@ -30,7 +30,7 @@ function reveal(section: string) {
   (invalid ?? target).scrollIntoView({ block: invalid ? 'center' : 'start' });
 }
 
-export function SettingsView({ section }: { section?: 'auto-rules' | 'special-days' | 'data' }) {
+export function SettingsView({ section, onGuide }: { onGuide: () => void; section?: 'auto-rules' | 'special-days' | 'data' }) {
   const { store, stores, canEdit, authRequired, run, replaceStore, reloadStores, selectStore, timeFormat, setTimeFormat, logout, allEmployees, employees, notify } = useApp();
   const [adding, setAdding] = useState(false);
   useEffect(() => {
@@ -103,6 +103,7 @@ export function SettingsView({ section }: { section?: 'auto-rules' | 'special-da
     <div className="page narrow settings">
       <div className="toolbar settings-save">
         <h1 className="period">設定</h1>
+        <button type="button" className="btn small" onClick={onGuide}>新手導覽</button>
         {canEdit && dirty && <small className="muted">尚未儲存</small>}
         {canEdit && (
           <button className="btn primary" disabled={saving || !!error} onClick={() => save()}>
