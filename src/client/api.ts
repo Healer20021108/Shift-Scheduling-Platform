@@ -1,5 +1,5 @@
 import type { LaborMetrics } from '../shared/calc';
-import type { AutoScheduleResult, ProposedShift } from '../shared/autoschedule';
+import type { AutoScheduleResult, Distribution, ProposedShift } from '../shared/autoschedule';
 import type { ScheduleContext } from '../shared/dayEdit';
 import type {
   Availability,
@@ -98,7 +98,7 @@ async function autoScheduleHere(
   weekStart: string,
   mode: 'keep' | 'replace',
   seed: number | undefined,
-  opts: { blank?: boolean; fixed?: ProposedShift[] },
+  opts: { blank?: boolean; fixed?: ProposedShift[]; distribution?: Distribution[]; onlyDay?: number },
 ): Promise<AutoPreview> {
   const inputs = await api.scheduleContext(storeId, weekStart);
   const error = settingsError(inputs.settings);
@@ -109,6 +109,8 @@ async function autoScheduleHere(
     seed: seed ?? Math.floor(Math.random() * 1e9),
     blank: opts.blank === true,
     fixed: opts.fixed ?? [],
+    distribution: opts.distribution,
+    onlyDay: opts.onlyDay,
   });
 }
 
@@ -164,7 +166,7 @@ export const api = {
     weekStart: string,
     mode: 'keep' | 'replace',
     seed?: number,
-    opts: { blank?: boolean; fixed?: ProposedShift[] } = {},
+    opts: { blank?: boolean; fixed?: ProposedShift[]; distribution?: Distribution[]; onlyDay?: number } = {},
   ): Promise<AutoPreview> => {
     if (computeIn === 'client') return autoScheduleHere(storeId, weekStart, mode, seed, opts);
     return request<AutoPreview>('POST', `/stores/${storeId}/auto-schedule`, { weekStart, mode, seed, ...opts }).catch((err) => {

@@ -418,3 +418,44 @@ describe('自動排班', () => {
     expect(a.shifts).toEqual(b.shifts);
   });
 });
+
+describe('排班偏好', () => {
+  const staff = [makeEmployee(1), makeEmployee(2), makeEmployee(3)];
+  function store(days: number) {
+    const s = settings({ peaks: [], openPrep: 0, closeAfter: 0, openCount: Array(7).fill(0), closeCount: Array(7).fill(0) });
+    s.minStaff = 1;
+    s.businessHours = dates.map((_, i) => ({ open: 9, close: 17, closed: i >= days }));
+    return s;
+  }
+
+  it('八小時需求可集中給一人，或由兩人各接四小時，無額外重疊', () => {
+    const s = store(1);
+    for (const seed of [1, 7, 42]) {
+      const compact = run(staff, s, { distribution: Array(7).fill('compact'), seed, maxIterations: 5000 });
+      expect(compact.shifts).toHaveLength(1);
+      expect(compact.shifts[0]).toMatchObject({ start: 9, end: 17 });
+      const spread = run(staff, s, { distribution: Array(7).fill('spread'), seed, maxIterations: 5000 });
+      expect(spread.shifts.map((x) => [x.start, x.end]).sort((a, b) => a[0] - b[0])).toEqual([[9, 13], [13, 17]]);
+      expect(new Set(spread.shifts.map((x) => x.employeeId)).size).toBe(2);
+    }
+  });
+
+  it('同一週可混合偏好，單日重排不會新增其他天的班', () => {
+    const s = store(3);
+    const mixed = run(staff, s, { distribution: ['compact', 'spread', 'compact'], maxIterations: 15000 });
+    expect(dates.slice(0, 3).map((date) => mixed.shifts.filter((x) => x.date === date).length)).toEqual([1, 2, 1]);
+    const only = run(staff, s, { distribution: ['spread', 'compact', 'spread'], onlyDay: 1,
+      entries: [makeShift(1, dates[0], 9, 17), makeOff(2, dates[1], 'off_request')], maxIterations: 5000 });
+    expect(only.shifts).toHaveLength(1);
+    expect(only.shifts[0]).toMatchObject({ date: dates[1], start: 9, end: 17 });
+    expect(only.shifts[0].employeeId).not.toBe(2);
+  });
+
+  it('集中排班仍遵守班長限制，分散也不會把四小時拆成兩班', () => {
+    const s = store(1);
+    s.auto.maxShiftHours = 4;
+    expect(run(staff, s, { distribution: ['compact'], maxIterations: 3000 }).shifts).toHaveLength(2);
+    s.businessHours[0].close = 13;
+    expect(run(staff, s, { distribution: ['spread'], maxIterations: 3000 }).shifts).toHaveLength(1);
+  });
+});

@@ -28,7 +28,14 @@ import {
   type StoreSettings,
 } from './types';
 
+export const DISTRIBUTIONS = { balanced: '均衡', spread: '更多人有班', compact: '集中排班' } as const;
+export type Distribution = keyof typeof DISTRIBUTIONS;
+
 export interface AutoScheduleInput {
+  /** 週一至週日的分配偏好，未指定沿用均衡。 */
+  distribution?: Distribution[];
+  /** 單日重算時，其他日期的草稿由呼叫端當作固定班傳入。 */
+  onlyDay?: number;
   weekStart: string;
   settings: StoreSettings;
   /** 要排班的員工（在職） */
@@ -103,6 +110,8 @@ const W = {
   SKILL: 250, // 開店／收店缺少指定能力
   MIN: 30, // 每少 1 小時最低工時
   FT_OVER: 4, // 正職每多 1 小時（加班）
+  COMPACT: 42, // 少排一個完整班的收益低於缺半小時的人力代價
+  SPREAD: 24, // 分散日每多一位上班者的獎勵
   SHIFT: 5, // 每多一個班（偏好較少、較完整的班）
   FAIR: 1.5, // 兼職工時與公平值差距（平方）
   ROLE: 4, // 開店／收店次數與公平值差距（平方）
@@ -221,6 +230,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
   const { settings, weekStart, mode } = input;
   const rules = settings.auto;
   const dates = weekDates(weekStart);
+  const distribution = dates.map((_, d) => input.distribution?.[d] ?? 'balanced');
   const rng = mulberry32(input.seed ?? 1);
   const hoursOf = (s: number, e: number) => e - s - autoBreak(e - s, settings);
   const emps = input.employees;
@@ -386,6 +396,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
         info.offered += kept.h;
         continue;
       }
+      if (input.onlyDay !== undefined && d !== input.onlyDay) continue;
       if (day.closed || blocked[i][d]) continue;
       const window = windowFor(info, day);
       if (!window) continue;
@@ -504,6 +515,13 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     return { openOk, closeOk };
   }
 
+  // 扣除固定人力後，只獎勵需求時數容得下的班數，避免為了多排人而刻意重疊。
+  const spreadLimit = days.map((day) => {
+    let hours = 0;
+    for (let k = 0; k < day.n; k++) hours += Math.max(0, day.req[k] - day.fixedCnt[k]) * day.step;
+    return Math.floor(hours / rules.minShiftHours);
+  });
+
   function dayCost(d: number): number {
     const day = days[d];
     if (day.closed) return 0;
@@ -518,6 +536,11 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     }
     // 人力及值班的權重以半小時計，開收店能力則按次計。
     cost *= day.step / 0.5;
+    if (distribution[d] === 'spread') {
+      let shifts = 0;
+      for (const c of cellsByDay[d]) if (choice[c] >= 0) shifts++;
+      cost -= Math.min(shifts, spreadLimit[d]) * (W.SPREAD + W.SHIFT);
+    }
     if (rules.openSkill && day.openCount > 0 && !openOk) cost += W.SKILL;
     if (rules.closeSkill && day.closeCount > 0 && !closeOk) cost += W.SKILL;
     return cost;
@@ -536,21 +559,26 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     let opens = 0;
     let closes = 0;
     let weekend = 0;
-    let shifts = 0;
+    let spread = false;
     let cost = 0;
     for (let d = 0; d < 7; d++) {
       const sh = shiftAt(i, d);
       if (!sh) continue;
       hours += sh.h;
       workDays++;
-      if (cellAt[i][d] >= 0) shifts++;
+      if (cellAt[i][d] >= 0) {
+        const preference = distribution[d];
+        if (preference === 'spread') spread = true;
+        cost += preference === 'compact' ? W.COMPACT : W.SHIFT;
+      }
       if (sh.inStore && !days[d].closed) {
         if (days[d].openCount > 0 && sh.s <= days[d].start && sh.e > days[d].start) opens++;
         if (days[d].closeCount > 0 && sh.s < days[d].end && sh.e >= days[d].end) closes++;
       }
       if (d >= 5) weekend++;
     }
-    cost += shifts * W.SHIFT;
+    // 優先讓本週還沒有班的人也能分到一班。
+    if (spread && workDays === 1) cost -= 5;
     if (hours < info.minHours - 1e-9) cost += W.MIN * (info.minHours - hours);
     if (info.ft && hours > info.minHours) cost += W.FT_OVER * FT_OVER_SCALE[info.pref] * (hours - info.minHours);
 
@@ -652,9 +680,16 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     return cost;
   }
 
+  // 集中日容許較大的工時差距，否則公平工時的平方差會迫使完整班拆成短班。
+  const fairWeights = cellAt.map((week) => {
+    const available = week.filter((c) => c >= 0);
+    const compact = available.filter((c) => distribution[cells[c].d] === 'compact').length;
+    return W.FAIR * (1 - 0.85 * compact / Math.max(1, available.length));
+  });
+
   function globalCost(): number {
     let cost = pairs.length ? pairCost() : 0;
-    for (const [i, target] of fairTargets()) cost += W.FAIR * (H[i] - target) ** 2;
+    for (const [i, target] of fairTargets()) cost += fairWeights[i] * (H[i] - target) ** 2;
     cost += roleCost(openIdx, OP, W.ROLE);
     cost += roleCost(closeIdx, CL, W.ROLE);
     cost += roleCost(anyIdx, WK, W.WEEKEND);
@@ -788,10 +823,27 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
     ];
   }
 
+  // 一次交接兩段，避免搜尋時先拆班造成缺人。候選班已檢查長度與可上班時間。
+  function moveSplit(c: number): [number, number][] {
+    const { d, cands, index } = cells[c];
+    const { s, e } = cands[choice[c]];
+    const others = cellsByDay[d].filter((other) => choice[other] < 0);
+    if (!others.length) return [];
+    const other = pick(others);
+    const cut = s + 0.5 * Math.floor(e - s);
+    const first = rng() < 0.5;
+    const a = index.get(first ? key(s, cut) : key(cut, e));
+    const b = cells[other].index.get(first ? key(cut, e) : key(s, cut));
+    return a === undefined || b === undefined ? [] : [[c, a], [other, b]];
+  }
+
   /** 同一天相鄰或重疊的兩個班，合併成一個人的班（避免同一個時段被切成兩個短班） */
-  function moveMerge(c1 = Math.floor(rng() * cells.length)): [number, number][] {
+  function moveMergeOrSplit(c1 = Math.floor(rng() * cells.length)): [number, number][] {
     if (choice[c1] < 0) return [];
     const a = cells[c1].cands[choice[c1]];
+    if (distribution[cells[c1].d] === 'spread' && a.e - a.s >= 2 * rules.minShiftHours && rng() < 0.7) {
+      return moveSplit(c1);
+    }
     const others = cellsByDay[cells[c1].d].filter((c) => {
       if (c === c1 || choice[c] < 0) return false;
       const b = cells[c].cands[choice[c]];
@@ -914,7 +966,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
                   ? moveSwap()
                   : r < 0.94
                     ? moveDay()
-                    : moveMerge();
+                    : moveMergeOrSplit();
       attempt(changes);
       iterations++;
     }
@@ -940,7 +992,7 @@ export function autoSchedule(input: AutoScheduleInput): AutoScheduleResult {
           }
         }
         for (const nk of tries) if (nk !== choice[c] && attempt([[c, nk]])) improved = true;
-        if (choice[c] >= 0 && attempt(moveMerge(c))) improved = true;
+        if (choice[c] >= 0 && attempt(moveMergeOrSplit(c))) improved = true;
       }
       // 一起上班／一起休假：兩人同時調整
       for (const p of pairs) {
