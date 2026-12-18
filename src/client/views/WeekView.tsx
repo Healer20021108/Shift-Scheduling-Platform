@@ -27,6 +27,7 @@ import {
 } from '../../shared/dates';
 import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
 import type { DayNote, Employee, Entry, MonthMeta, ScheduleData, SpecialDay, StoreSettings, WeekMeta } from '../../shared/types';
+import { scheduleRevision } from '../../shared/autoPreview';
 import { api } from '../api';
 import { useApp } from '../context';
 import { navigate, useIsPhone, usePeriodKeys, useSwipe } from '../hooks';
@@ -63,6 +64,7 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
   const [meta, setMeta] = useState<WeekMeta | null>(null);
   const [edit, setEdit] = useState<EditTarget | null>(null);
   const [noteDate, setNoteDate] = useState<string | null>(null);
+  const [clearOpen, setClearOpen] = useState(false);
   const [copyOpen, setCopyOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   /** 一般版面或 Excel 版面（和匯出的檔案一樣） */
@@ -93,6 +95,7 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
   }, [store, weekStart]);
 
   useEffect(() => {
+    setClearOpen(false);
     setData(null);
     setDayEdit(null);
     run(load);
@@ -258,6 +261,18 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
               <span className="hide-sm">複製上週</span>
             </button>
           )}
+          {canEdit && (
+            <button
+              className="btn small danger-ghost"
+              aria-label="清空本週"
+              title="清空本週"
+              disabled={!view?.weekEntries.length}
+              onClick={() => setClearOpen(true)}
+            >
+              <Icon name="trash" size={16} />
+              <span className="hide-sm">清空本週</span>
+            </button>
+          )}
           <button
             className={`btn small${layout === 'excel' ? ' active' : ''}`}
             aria-pressed={layout === 'excel'}
@@ -387,6 +402,14 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
             setNoteDate(null);
             run(load);
           }}
+        />
+      )}
+      {clearOpen && canEdit && view && (
+        <ClearWeekDialog
+          weekStart={weekStart}
+          entries={view.weekEntries}
+          onClose={() => setClearOpen(false)}
+          onRefresh={() => run(load)}
         />
       )}
       {copyOpen && (
@@ -960,6 +983,54 @@ function WarningSummary({ warnings, employees }: { warnings: ScheduleWarning[]; 
         </ul>
       )}
     </section>
+  );
+}
+
+function ClearWeekDialog({ weekStart, entries, onClose, onRefresh }: {
+  weekStart: string;
+  entries: Entry[];
+  onClose: () => void;
+  onRefresh: () => void;
+}) {
+  const { store, run, notify } = useApp();
+  const [busy, setBusy] = useState(false);
+  const shifts = entries.filter((e) => e.type === 'shift').length;
+  const leave = entries.length - shifts;
+  const [includeLeave, setIncludeLeave] = useState(false);
+  const count = includeLeave ? entries.length : shifts;
+
+  async function clear() {
+    setBusy(true);
+    const result = await run(() => api.clearWeek(store!.id, weekStart, scheduleRevision(entries), includeLeave));
+    onClose();
+    onRefresh();
+    if (result) notify(`已清空 ${result.cleared} 筆班表紀錄`);
+  }
+
+  return (
+    <Modal
+      title="清空本週班表"
+      onClose={() => { if (!busy) onClose(); }}
+      footer={
+        <>
+          <span className="spacer" />
+          <button className="btn" disabled={busy} onClick={onClose}>取消</button>
+          <button className="btn danger" disabled={busy || !count} onClick={clear}>
+            {busy ? '清空中…' : `清空 ${count} 筆`}
+          </button>
+        </>
+      }
+    >
+      <p><strong>{store!.name}</strong> · {weekStart} 至 {addDays(weekStart, 6)}</p>
+      <p>本週有 {shifts} 筆班次，包含支援、外派及教育訓練。</p>
+      {leave > 0 && (
+        <label className="check-inline">
+          <input type="checkbox" checked={includeLeave} disabled={busy} onChange={(e) => setIncludeLeave(e.target.checked)} />
+          一併清空 {leave} 筆畫休、排休及請假
+        </label>
+      )}
+      <p className="hint">清空後無法復原。每日事項、可上班時間和人力指標設定會保留。</p>
+    </Modal>
   );
 }
 

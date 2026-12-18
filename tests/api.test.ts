@@ -1,6 +1,7 @@
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { scheduleRevision } from '../src/shared/autoPreview';
 import { createApp } from '../src/server/app';
 
 let server: Server;
@@ -288,5 +289,37 @@ describe('API', () => {
     const byId = new Map(ok.data.map((e: { id: number }) => [e.id, e]));
     expect(byId.get(a.id)).toMatchObject({ maxDaysPerWeek: 4, canClose: false, sortOrder: a.sortOrder });
     expect(byId.get(b.id)).toMatchObject({ employmentType: 'FT', skills: ['值班', '清帳'], hourlyWage: 210 });
+  });
+
+  it('清空本週會檢查版本，只清指定門市與週別，休假需明確選擇', async () => {
+    const shop = (await call('POST', '/stores', { name: '清空測試店' }, token)).data;
+    const path = `/stores/${shop.id}`;
+    const emp = (await call('POST', path + '/employees', { nameZh: '甲' }, token)).data;
+    const weekStart = '2027-01-04';
+    const read = async () => (await call('GET', path + '/schedule?from=2027-01-04&to=2027-01-10')).data.entries;
+    const shift = { type: 'shift', start: 9, end: 17, employeeId: emp.id };
+    const guest = { ...shift, employeeId: null, guestName: '支援', date: '2027-01-10' };
+    const save = (entry: object) => call('PUT', path + '/entries', entry, token);
+    await save({ ...shift, date: weekStart });
+    await save({ ...shift, date: '2027-01-05', type: 'off_request' });
+    await save(guest);
+    await save({ ...shift, date: '2027-01-11' });
+    const other = (await call('POST', '/stores', { name: '保留測試店' }, token)).data;
+    await call('PUT', `/stores/${other.id}/entries`, guest, token);
+    const url = path + '/clear-week';
+    const body = { weekStart, revision: scheduleRevision(await read()) };
+    expect((await call('POST', url, body)).status).toBe(401);
+    expect((await call('POST', url, { ...body, weekStart: '2027-01-05' }, token)).status).toBe(400);
+    await save({ ...shift, date: weekStart, start: 10 });
+    expect((await call('POST', url, body, token)).status).toBe(409);
+    expect(await read()).toHaveLength(3);
+    body.revision = scheduleRevision(await read());
+    expect((await call('POST', url, body, token)).data).toEqual({ cleared: 2 });
+    const remaining = await read();
+    expect(remaining.map((e: { type: string }) => e.type)).toEqual(['off_request']);
+    await call('POST', url, { weekStart, revision: scheduleRevision(remaining), includeLeave: true }, token);
+    expect(await read()).toEqual([]);
+    expect((await call('GET', path + '/schedule?from=2027-01-11&to=2027-01-11')).data.entries).toHaveLength(1);
+    expect((await call('GET', `/stores/${other.id}/schedule?from=2027-01-10&to=2027-01-10`)).data.entries).toHaveLength(1);
   });
 });
