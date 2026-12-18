@@ -26,7 +26,7 @@ import {
   weekdayIndex,
 } from '../../shared/dates';
 import { formatHours, formatTime, type TimeFormat } from '../../shared/time';
-import type { DayNote, Employee, Entry, MonthMeta, ScheduleData, SpecialDay, StoreSettings, WeekMeta } from '../../shared/types';
+import type { Availability, DayNote, Employee, Entry, MonthMeta, ScheduleData, SpecialDay, StoreSettings, WeekMeta } from '../../shared/types';
 import { scheduleRevision } from '../../shared/autoPreview';
 import { api } from '../api';
 import { useApp } from '../context';
@@ -61,6 +61,7 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
   const dates = useMemo(() => weekDates(weekStart), [weekStart]);
 
   const [data, setData] = useState<ScheduleData | null>(null);
+  const [availability, setAvailability] = useState<Availability[]>([]);
   const [meta, setMeta] = useState<WeekMeta | null>(null);
   const [edit, setEdit] = useState<EditTarget | null>(null);
   const [noteDate, setNoteDate] = useState<string | null>(null);
@@ -85,11 +86,13 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
 
   const load = useCallback(async () => {
     const id = ++reqId.current;
-    const [sched, m] = await Promise.all([
+    const [sched, m, av] = await Promise.all([
       api.schedule(store!.id, addDays(weekStart, -7), addDays(weekStart, 6)),
       api.week(store!.id, weekStart),
+      api.availability(store!.id, weekStart, addDays(weekStart, 6)),
     ]);
     if (id !== reqId.current) return;
+    setAvailability(av);
     setData(sched);
     setMeta(m);
   }, [store, weekStart]);
@@ -159,6 +162,7 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
           weekStart,
           employees: view.rows,
           entries: view.weekEntries,
+          availability,
           dayNotes: data.dayNotes,
           specialDays: data.specialDays,
           meta,
@@ -186,7 +190,7 @@ export function WeekView({ date, openMetrics }: { date: string | null; openMetri
     const input = excelInput(currentMonthMeta);
     return input ? buildWeekSheet(input) : null;
     // excelInput 只用到下面這些值
-  }, [layout, view, data, meta, currentMonthMeta, store, settings, weekStart, excelMonth]);
+  }, [layout, view, data, availability, meta, currentMonthMeta, store, settings, weekStart, excelMonth]);
 
   const toggleLayout = () => {
     const next = layout === 'excel' ? 'list' : 'excel';
