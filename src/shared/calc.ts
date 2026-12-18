@@ -221,6 +221,7 @@ export function coverage(
   entries: Entry[],
   s: StoreSettings,
   special?: SpecialDay,
+  grouping: 'need' | 'exact' = 'need',
 ): { slots: CoverageSlot[]; gaps: CoverageGap[]; end: number } {
   const working = entries.filter((e) => e.date === date && isInStore(e) && !e.training);
   const step = staffingStep(working, special);
@@ -238,7 +239,7 @@ export function coverage(
     if (slot.count >= slot.need) continue;
     const last = gaps[gaps.length - 1];
     // 需要的人數不同就分開列，例如平常 1 人、特殊日下午 4 人
-    if (last && Math.abs(last.to - slot.time) < EPS && last.need === slot.need) {
+    if (last && Math.abs(last.to - slot.time) < EPS && last.need === slot.need && (grouping === 'need' || last.minCount === slot.count)) {
       last.to = slot.time + step;
       last.minCount = Math.min(last.minCount, slot.count);
     } else {
