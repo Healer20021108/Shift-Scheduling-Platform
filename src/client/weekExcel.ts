@@ -5,6 +5,7 @@ import { entryHours, isWorking, shortName } from '../shared/calc';
 import { WEEKDAY_EN, WEEKDAY_ZH, weekDates } from '../shared/dates';
 import { formatTime } from '../shared/time';
 import type { BusinessHours, DayNote, Employee, Entry, SpecialDay, StoreSettings, WeekMeta } from '../shared/types';
+import { buildDaySheet } from './dayExcel';
 import { Sheet, colName, ref, workbookBytes, type CellStyle, type CellValue } from './xlsx';
 
 export interface WeekExcelInput {
@@ -146,6 +147,10 @@ function wrapLines(text: string, width: number): number {
 }
 
 export function buildWeekSheet(input: WeekExcelInput): Sheet {
+  return weekLayout(input).sheet;
+}
+
+function weekLayout(input: WeekExcelInput) {
   const s = input.settings;
   const dates = weekDates(input.weekStart);
   const inWeek = new Set(dates);
@@ -358,7 +363,7 @@ export function buildWeekSheet(input: WeekExcelInput): Sheet {
     { bold: true, bottom: 'double' },
   );
 
-  // ---- 隱藏的第 8～13 列：營業額、來客數、客單價、生產力（營業額和來客數可以在 Excel 裡自己填） ----
+  // ---- 隱藏的第 8～13 列：營業額、來客數、客單價、生產力（匯出時連到每日分頁） ----
   const hiddenRow = (r: number, label: string, cell: (d: number) => CellValue, total: CellValue, numFmt: string) => {
     labelCell(r, label, { bold: true });
     for (const d of DAYS) dayCell(r, d, cell(d), { ...box, numFmt });
@@ -548,12 +553,20 @@ export function buildWeekSheet(input: WeekExcelInput): Sheet {
 
   // ---- 列印：只印 A～AL，和原檔一樣 ----
   sheet.printArea = `A${ROW.title}:${colName(TOTAL)}${lastRow}`;
-  return sheet;
+  return { sheet, firstPerson, firstGuest, lastPerson, breakRow, keyRow };
 }
 
 export function weekExcelBytes(input: WeekExcelInput, date?: Date): Uint8Array<ArrayBuffer> {
+  const layout = weekLayout(input);
+  const { sheet } = layout;
+  const daily = DAYS.map((d) => {
+    const name = WEEKDAY_EN[d];
+    sheet.get(ROW.sales, start(d))!.value = { f: `${name}!D3`, v: 0 };
+    sheet.get(ROW.tc, start(d))!.value = { f: `${name}!F4`, v: 0 };
+    return buildDaySheet(name, { ...layout, dateRow: ROW.date, startCol: start(d) });
+  });
   return workbookBytes(
-    buildWeekSheet(input),
+    [sheet, ...daily],
     {
       landscape: true,
       fitToPage: true,
