@@ -1,4 +1,4 @@
-// 極簡 Excel（.xlsx）產生器：只做匯出班表需要的部分（一張工作表、格式、合併儲存格、公式、隱藏欄列、列印範圍）。
+// 極簡 Excel（.xlsx）產生器：只做匯出班表需要的部分（多張工作表、格式、合併儲存格、公式、隱藏欄列、列印範圍）。
 // .xlsx 是 zip 壓縮檔，裡面放幾個 XML；這裡用不壓縮的 zip，Excel、Numbers、Google 試算表都能開。
 
 export type Align = 'left' | 'center' | 'right';
@@ -298,13 +298,19 @@ function absolute(range: string): string {
 }
 
 /** 產生 .xlsx 檔案內容 */
-export function workbookBytes(sheet: Sheet, page: PageSetup = {}, date = new Date()): Uint8Array<ArrayBuffer> {
-  const styles = new StyleTable(sheet.baseFontSize, sheet.fontSize);
-  const sheetName = safeSheetName(sheet.name);
-  const printArea = sheet.printArea
-    ? `<definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">${escapeXml(`'${sheetName.replace(/'/g, "''")}'!${absolute(sheet.printArea)}`)}</definedName></definedNames>`
-    : '';
-  const sheetBody = sheetXml(sheet, styles, page); // 先產生工作表，styles 才會收集到所有格式
+export function workbookBytes(input: Sheet | Sheet[], page: PageSetup = {}, date = new Date()): Uint8Array<ArrayBuffer> {
+  const sheets = Array.isArray(input) ? input : [input];
+  const styles = new StyleTable(sheets[0].baseFontSize, sheets[0].fontSize);
+  const parts = sheets.map((sheet, i) => ({
+    id: i + 1,
+    name: safeSheetName(sheet.name),
+    path: `worksheets/sheet${i + 1}.xml`,
+    area: sheet.printArea,
+    body: sheetXml(sheet, styles, page),
+  }));
+  const areas = parts.map(({ name, area }, i) => area
+    ? `<definedName name="_xlnm.Print_Area" localSheetId="${i}">${escapeXml(`'${name.replace(/'/g, "''")}'!${absolute(area)}`)}</definedName>`
+    : '').join('');
   const enc = new TextEncoder();
   const files: [string, string][] = [
     [
@@ -314,7 +320,7 @@ export function workbookBytes(sheet: Sheet, page: PageSetup = {}, date = new Dat
         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
         '<Default Extension="xml" ContentType="application/xml"/>' +
         '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
-        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+        parts.map(({ path }) => `<Override PartName="/xl/${path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') +
         '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
         '</Types>',
     ],
@@ -330,8 +336,8 @@ export function workbookBytes(sheet: Sheet, page: PageSetup = {}, date = new Dat
       XML_HEAD +
         `<workbook xmlns="${NS_MAIN}" xmlns:r="${NS_REL}">` +
         '<bookViews><workbookView/></bookViews>' +
-        `<sheets><sheet name="${escapeXml(sheetName)}" sheetId="1" r:id="rId1"/></sheets>` +
-        printArea +
+        '<sheets>' + parts.map(({ name, id }) => `<sheet name="${escapeXml(name)}" sheetId="${id}" r:id="rId${id}"/>`).join('') + '</sheets>' +
+        (areas ? `<definedNames>${areas}</definedNames>` : '') +
         // 開檔時重新計算公式，Excel 會以自己的計算結果為準
         '<calcPr calcId="191029" fullCalcOnLoad="1"/>' +
         '</workbook>',
@@ -340,11 +346,11 @@ export function workbookBytes(sheet: Sheet, page: PageSetup = {}, date = new Dat
       'xl/_rels/workbook.xml.rels',
       XML_HEAD +
         `<Relationships xmlns="${NS_PKG_REL}">` +
-        `<Relationship Id="rId1" Type="${NS_REL}/worksheet" Target="worksheets/sheet1.xml"/>` +
-        `<Relationship Id="rId2" Type="${NS_REL}/styles" Target="styles.xml"/>` +
+        parts.map(({ path, id }) => `<Relationship Id="rId${id}" Type="${NS_REL}/worksheet" Target="${path}"/>`).join('') +
+        `<Relationship Id="rId${parts.length + 1}" Type="${NS_REL}/styles" Target="styles.xml"/>` +
         '</Relationships>',
     ],
-    ['xl/worksheets/sheet1.xml', sheetBody],
+    ...parts.map(({ path, body }): [string, string] => [`xl/${path}`, body]),
     ['xl/styles.xml', styles.xml()],
   ];
   return zipStore(

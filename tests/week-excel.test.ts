@@ -331,7 +331,7 @@ describe('.xlsx 檔案', () => {
       '_rels/.rels',
       'xl/workbook.xml',
       'xl/_rels/workbook.xml.rels',
-      'xl/worksheets/sheet1.xml',
+      ...Array.from({ length: 8 }, (_, i) => `xl/worksheets/sheet${i + 1}.xml`),
       'xl/styles.xml',
     ]);
     const text = (name: string) => new TextDecoder().decode(files.get(name));
@@ -354,6 +354,37 @@ describe('.xlsx 檔案', () => {
     expect(styles).toContain('<left style="double">');
     // 每個 XML 都能解析
     for (const [name] of files) expect(text(name).startsWith('<?xml'), name).toBe(true);
+  });
+
+  it('週表與週一至週日雙向連結，休假不計人力，支援顯示姓名', () => {
+    const files = unzip(bytes);
+    const xml = (n: number) => new TextDecoder().decode(files.get(`xl/worksheets/sheet${n}.xml`));
+    const week = xml(1);
+    ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'].forEach((name, d) => {
+      const day = xml(d + 2);
+      const col = colName(3 + d * 5);
+      expect(week).toContain(`<f>${name}!D3</f>`);
+      expect(week).toContain(`<f>${name}!F4</f>`);
+      expect(day).toContain(`WEEKLY!${col}14`);
+      expect(day).toContain(`WEEKLY!${col}17`);
+      expect(day).toContain(`WEEKLY!${colName(5 + d * 5)}17`);
+      expect(day).toContain('<f>M4*Q4+T4*X4</f>');
+    });
+    expect(xml(2)).toContain('WEEKLY!D18)</f><v>OFF</v>');
+    expect(xml(2)).toContain('<f>SUM(N9:N13)</f><v>1</v>');
+    expect(xml(2)).toContain('<f>SUM(AE9:AE13)</f><v>0</v>');
+    expect(xml(2)).toContain('<f>SUM(AT9:AT13)</f><v>8</v>');
+    expect(xml(7)).toContain('WEEKLY!AC19)</f><v>Andy</v>');
+  });
+
+  it('超過原範本列數的末位員工與跨日班也列入統計', () => {
+    const data = sample();
+    data.employees = Array.from({ length: 20 }, (_, i) => makeEmployee(i + 1));
+    data.entries = [makeShift(20, day(6), 14, 26)];
+    const sun = new TextDecoder().decode(unzip(weekExcelBytes(data)).get('xl/worksheets/sheet8.xml'));
+    expect(sun).toContain('WEEKLY!AG36)</f><v>14</v>');
+    expect(sun).toContain('<f>SUM(AQ9:AQ31)</f><v>1</v>');
+    expect(sun).toContain('<f>SUM(AT9:AT31)</f><v>11</v>');
   });
 
   it('CRC32 和標準值一致', () => {
