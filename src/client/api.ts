@@ -138,6 +138,8 @@ export const api = {
     request<ScheduleData>('GET', `/stores/${storeId}/schedule?from=${from}&to=${to}`),
   saveEntry: (storeId: number, e: EntryInput) => request<Entry>('PUT', `/stores/${storeId}/entries`, e),
   deleteEntry: (storeId: number, id: number) => request<void>('DELETE', `/stores/${storeId}/entries/${id}`),
+  clearWeek: (storeId: number, weekStart: string, revision: string, includeLeave: boolean) =>
+    request<{ cleared: number }>('POST', `/stores/${storeId}/clear-week`, { weekStart, revision, includeLeave }),
   copyWeek: (storeId: number, fromWeekStart: string, toWeekStart: string, overwrite: boolean) =>
     request<{ copied: number; skipped: number }>('POST', `/stores/${storeId}/copy-week`, { fromWeekStart, toWeekStart, overwrite }),
   saveDayNote: (n: DayNote) => request<DayNote>('PUT', `/stores/${n.storeId}/day-notes/${n.date}`, n),

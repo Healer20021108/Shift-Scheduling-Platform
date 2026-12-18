@@ -402,6 +402,32 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>, { 
     res.status(204).end();
   });
 
+  r.post('/stores/:storeId/clear-week', (req, res) => {
+    const s = store(req);
+    const weekStart = dateParam(req.body?.weekStart, '週起始日');
+    if (weekdayIndex(weekStart) !== 0) throw new HttpError(400, '週起始日必須是星期一');
+    const end = addDays(weekStart, 6);
+    const includeLeave = req.body.includeLeave === true;
+    let cleared = 0;
+    repo.tx(() => {
+      const entries = repo.listEntries(s.id, weekStart, end);
+      if (req.body.revision !== scheduleRevision(entries)) {
+        throw new HttpError(409, '班表已變更，請重新確認後再清空');
+      }
+      if (includeLeave) {
+        repo.deleteEntries(s.id, weekStart, end);
+        cleared = entries.length;
+      } else {
+        for (const entry of entries) {
+          if (entry.type !== 'shift') continue;
+          repo.deleteEntry(entry.id);
+          cleared++;
+        }
+      }
+    });
+    res.json({ cleared });
+  });
+
   /** 複製某一週的班表到另一週 */
   r.post('/stores/:storeId/copy-week', (req, res) => {
     const s = store(req);
