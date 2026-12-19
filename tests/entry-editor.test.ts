@@ -32,11 +32,11 @@ describe('手動排班', () => {
 
   it('收合時仍提示既有支援、訓練和備註，時間錯誤保持可見', () => {
     const entry = makeShift(1, date, 10, 11, {
-      breakHours: 1, tag: '盤點', location: '信義店', training: true, note: '交接',
+      breakHours: 1, tag: '盤點', location: '星環站', training: true, note: '交接',
     });
     const [basic, advanced] = render(entry).split('<details');
     expect(basic).toContain('休息時間必須短於班別長度');
-    expect(advanced.split('</summary>')[0]).toContain('盤點、支援信義店、教育訓練、已填備註');
+    expect(advanced.split('</summary>')[0]).toContain('盤點、支援星環站、教育訓練、已填備註');
     expect(advanced).toContain('value="交接"');
   });
 

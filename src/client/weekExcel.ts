@@ -83,7 +83,7 @@ const HOURS_FMT = '0.0';
 const HOURS_OR_BLANK = '0.0;-0.0;;@';
 const MONEY_FMT = '"NT$"#,##0';
 
-/** 'Andy（南港店）' → 南港店支援 / Andy */
+/** 'Meteor（星砂站）' → 星砂站支援 / Meteor */
 export function guestLabel(guestName: string): { label: string; name: string } {
   const m = guestName.match(/^(.*?)\s*[（(]\s*([^）)]+?)\s*[）)]\s*$/);
   return m && m[1] ? { label: `${m[2]}支援`, name: m[1] } : { label: '支援', name: guestName };

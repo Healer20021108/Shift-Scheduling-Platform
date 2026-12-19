@@ -57,7 +57,7 @@ describe('API', () => {
     expect(again.data.start).toBeNull();
     expect(again.data.tag).toBe('');
 
-    await call('PUT', '/stores/1/entries', { date: '2026-12-15', employeeId: null, guestName: 'Andy', type: 'shift', start: 12.5, end: 20.5 }, token);
+    await call('PUT', '/stores/1/entries', { date: '2026-12-15', employeeId: null, guestName: 'Meteor', type: 'shift', start: 12.5, end: 20.5 }, token);
     const copy = await call('POST', '/stores/1/copy-week', { fromWeekStart: '2026-12-14', toWeekStart: '2026-12-21' }, token);
     expect(copy.data).toEqual({ copied: 2, skipped: 0 });
     const again2 = await call('POST', '/stores/1/copy-week', { fromWeekStart: '2026-12-14', toWeekStart: '2026-12-21' }, token);
@@ -68,20 +68,20 @@ describe('API', () => {
   });
 
   it('週、月設定與每日事項', async () => {
-    await call('PUT', '/stores/1/weeks/2026-12-14', { revenueForecast: 185000, dutyManager: 'Akemi' }, token);
-    expect((await call('GET', '/stores/1/weeks/2026-12-14')).data).toMatchObject({ revenueForecast: 185000, laborCostTarget: null });
+    await call('PUT', '/stores/1/weeks/2026-12-14', { revenueForecast: 200000, dutyManager: 'Orbit' }, token);
+    expect((await call('GET', '/stores/1/weeks/2026-12-14')).data).toMatchObject({ revenueForecast: 200000, laborCostTarget: null });
     // 人力成本目標可以手動填，排班時一併帶入
-    await call('PUT', '/stores/1/weeks/2026-12-14', { revenueForecast: 185000, laborCostTarget: '46986', dutyManager: 'Akemi' }, token);
-    expect((await call('GET', '/stores/1/weeks/2026-12-14')).data.laborCostTarget).toBe(46986);
-    expect((await call('GET', '/stores/1/schedule-context/2026-12-14')).data).toMatchObject({ revenue: 185000, laborCost: 46986 });
+    await call('PUT', '/stores/1/weeks/2026-12-14', { revenueForecast: 200000, laborCostTarget: '45600', dutyManager: 'Orbit' }, token);
+    expect((await call('GET', '/stores/1/weeks/2026-12-14')).data.laborCostTarget).toBe(45600);
+    expect((await call('GET', '/stores/1/schedule-context/2026-12-14')).data).toMatchObject({ revenue: 200000, laborCost: 45600 });
     expect((await call('PUT', '/stores/1/weeks/2026-12-14', { laborCostTarget: -1 }, token)).status).toBe(400);
     expect((await call('PUT', '/stores/1/weeks/2026-12-14', { laborCostTarget: 'abc' }, token)).status).toBe(400);
-    expect((await call('GET', '/stores/1/weeks/2026-12-14')).data.laborCostTarget).toBe(46986);
+    expect((await call('GET', '/stores/1/weeks/2026-12-14')).data.laborCostTarget).toBe(45600);
     await call('PUT', '/stores/1/months/2026-12', { ftHours: 176, ftOffDays: 9 }, token);
     expect((await call('GET', '/stores/1/months/2026-12')).data.ftOffDays).toBe(9);
-    await call('PUT', '/stores/1/day-notes/2026-12-14', { tasks: '訂甜甜圈', earlyDuty: 'Mibo' }, token);
+    await call('PUT', '/stores/1/day-notes/2026-12-14', { tasks: '補星圖卡', earlyDuty: 'Solar' }, token);
     const sched = await call('GET', '/stores/1/schedule?from=2026-12-14&to=2026-12-14');
-    expect(sched.data.dayNotes[0]).toMatchObject({ tasks: '訂甜甜圈', earlyDuty: 'Mibo' });
+    expect(sched.data.dayNotes[0]).toMatchObject({ tasks: '補星圖卡', earlyDuty: 'Solar' });
   });
 
   it('門市設定會檢查營業時間', async () => {

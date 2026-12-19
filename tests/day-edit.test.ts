@@ -110,8 +110,8 @@ describe('自動排班預覽：單日調整', () => {
 
 describe('排班預覽的人力成本目標', () => {
   it('週班表手動填的人力成本目標也用在排班預覽', () => {
-    expect(Math.round(previewTotals(ctx({ revenue: 185000, laborCost: 46986 }), [], []).metrics.targetHours!)).toBe(247);
-    expect(Math.round(previewTotals(ctx({ revenue: 185000 }), [], []).metrics.targetHours!)).toBe(175);
+    expect(Math.round(previewTotals(ctx({ revenue: 200000, laborCost: 45600 }), [], []).metrics.targetHours!)).toBe(240);
+    expect(Math.round(previewTotals(ctx({ revenue: 200000 }), [], []).metrics.targetHours!)).toBe(189);
   });
 });
 

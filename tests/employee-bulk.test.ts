@@ -18,8 +18,8 @@ describe('員工大量編輯', () => {
     expect(checkRow({ ...row, minH: '30', maxH: '20' }, settings).errors.minH).toBe('最低工時不可高於最高工時');
     expect(checkRow({ ...row, maxD: '8' }, settings).payload).toBeNull();
     expect(checkRow({ ...row, hireDate: '2026-02-30' }, settings).errors.hireDate).toBeTruthy();
-    const { payload } = checkRow({ ...row, nameEn: ' Amy ', maxH: '24', maxD: '', wage: '205', hireDate: '' }, settings);
-    expect(payload).toMatchObject({ id: 2, nameEn: 'Amy', maxWeeklyHours: 24, maxDaysPerWeek: null, hourlyWage: 205, hireDate: null });
+    const { payload } = checkRow({ ...row, nameEn: ' Halo ', maxH: '24', maxD: '', wage: '205', hireDate: '' }, settings);
+    expect(payload).toMatchObject({ id: 2, nameEn: 'Halo', maxWeeklyHours: 24, maxDaysPerWeek: null, hourlyWage: 205, hireDate: null });
   });
 
   it('批次套用只改勾選的人，能力可以加上或移除', () => {
