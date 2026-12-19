@@ -3,6 +3,12 @@ import { formatTime, timeOptions, type TimeFormat } from '../../shared/time';
 import type { AvailabilityKind, DayAvailability, Entry } from '../../shared/types';
 import { Segmented } from './ui';
 
+/** 先容許點按時的輕微移動，只有橫向位移較大才開始選取。 */
+export function calendarGesture(dx: number, dy: number): 'pending' | 'select' | 'scroll' {
+  if (Math.hypot(dx, dy) < 8) return 'pending';
+  return Math.abs(dx) > Math.abs(dy) ? 'select' : 'scroll';
+}
+
 /** 拖曳以起點決定整段加入或移除，區間外維持原來的選取。 */
 export function dragSelection(dates: string[], selected: string[], anchor: string, end: string): string[] {
   const [from, to] = anchor < end ? [anchor, end] : [end, anchor];

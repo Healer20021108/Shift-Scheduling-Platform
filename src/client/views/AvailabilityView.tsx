@@ -7,7 +7,7 @@ import type { Availability, DayAvailability, Entry, SpecialDay } from '../../sha
 import { api } from '../api';
 import { useApp } from '../context';
 import { navigate, usePeriodKeys, useSwipe } from '../hooks';
-import { AvailabilityInput, availabilityText, commonAvailability, conflictsWithShift, dragSelection, invalidWindow } from '../components/availability';
+import { AvailabilityInput, availabilityText, calendarGesture, commonAvailability, conflictsWithShift, dragSelection, invalidWindow } from '../components/availability';
 import { OFF_LABEL } from '../components/shift';
 import { SpecialBadge } from '../components/specialDays';
 import { Empty, Icon } from '../components/ui';
@@ -33,7 +33,14 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
   const [failed, setFailed] = useState(false);
   const reqId = useRef(0);
   const calRef = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ pointerId: number; anchor: string; end: string | null } | null>(null);
+  const drag = useRef<{
+    pointerId: number;
+    anchor: string;
+    end: string | null;
+    startX: number;
+    startY: number;
+    gesture: ReturnType<typeof calendarGesture>;
+  } | null>(null);
   const [preview, setPreview] = useState<string[] | null>(null);
   const highlighted = preview ?? selected;
   const suppressClick = useRef(false);
@@ -82,6 +89,18 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
   usePeriodKeys({ prev: () => navTo(-1), next: () => navTo(1), today: () => emp && go(emp.id, monthOf(today)) });
   useSwipe(calRef, { prev: () => navTo(-1), next: () => navTo(1) }, !!view && !!emp);
 
+  // 橫拖時阻止瀏覽器啟動慣性捲動，以免放開後的下一次點按被吃掉。
+  const canDrag = !!view && canEdit && emp?.active && !busy;
+  useEffect(() => {
+    const cal = calRef.current;
+    if (!cal || !canDrag) return;
+    const onMove = (e: TouchEvent) => {
+      if (e.cancelable && e.touches.length === 1 && drag.current?.gesture === 'select') e.preventDefault();
+    };
+    cal.addEventListener('touchmove', onMove, { passive: false });
+    return () => cal.removeEventListener('touchmove', onMove);
+  }, [canDrag]);
+
   if (!emp) {
     return (
       <div className="page narrow">
@@ -104,15 +123,25 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
     select(removing ? selected.filter((d) => !days.includes(d)) : [...new Set([...selected, ...days])].sort());
   };
   const onPointerDown = (e: ReactPointerEvent<HTMLButtonElement>, anchor: string) => {
-    if (!e.isPrimary || e.button !== 0 || !editable || busy) return;
+    if (!e.isPrimary || e.button !== 0 || !canDrag) return;
     suppressClick.current = false;
     e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { pointerId: e.pointerId, anchor, end: null };
+    drag.current = {
+      pointerId: e.pointerId, anchor, end: null,
+      startX: e.clientX, startY: e.clientY,
+      gesture: e.pointerType === 'touch' ? 'pending' : 'select',
+    };
   };
   // 觸控時事件會留在起點，依螢幕座標判斷手指下的日期。放開前只預覽，取消時保留原選取。
   const updateDrag = (e: ReactPointerEvent) => {
     const g = drag.current;
     if (!g || g.pointerId !== e.pointerId || !editable || busy) return;
+    // 起手方向確定後就鎖定，避免捲動時手指偏移或在頁面邊界誤選。
+    if (g.gesture === 'pending') {
+      g.gesture = calendarGesture(e.clientX - g.startX, e.clientY - g.startY);
+      if (g.gesture !== 'pending') suppressClick.current = true;
+    }
+    if (g.gesture !== 'select') return;
     const day = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLButtonElement>('.av-day[data-date]');
     const d = day?.dataset.date;
     if (!d || !calRef.current?.contains(day) || d === (g.end ?? g.anchor)) return;
@@ -231,7 +260,7 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
                     <>
                       先選日期，再選可上班時段並按「儲存」。可多選，點星期可整月選取。
                       <span className="hover-only">按住滑鼠拖過多天可一次選取。</span>
-                      <span className="touch-only">拖曳日期可連選多天，從已選日期拖曳可取消。左右滑動星期列可換月，上下捲動請從日期格外開始。</span>
+                      <span className="touch-only">上下滑動可捲動頁面。左右拖曳日期可連選多天，從已選日期開始可取消選取。左右滑動星期列可換月。</span>
                       未填視為全天可，休假優先。
                     </>
                   )
@@ -311,7 +340,7 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
               <button
                 key={d}
                 data-date={d}
-                data-no-swipe={editable && !busy ? '' : undefined}
+                data-no-swipe={canDrag ? '' : undefined}
                 onPointerDown={(e) => onPointerDown(e, d)}
                 className={cls}
                 disabled={!editable || busy}

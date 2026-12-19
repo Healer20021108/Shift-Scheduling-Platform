@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
   AvailabilityInput,
+  calendarGesture,
   commonAvailability,
   conflictsWithShift,
   dragSelection,
@@ -91,6 +92,15 @@ describe('員工排班參數', () => {
 describe('可上班月曆', () => {
   const late: DayAvailability = { kind: 'window', from: 17.25, to: 24.75 };
   const none: DayAvailability = { kind: 'none', from: null, to: null };
+
+  it('觸控起手先忽略輕微偏移，上下捲動，左右才選取', () => {
+    expect(calendarGesture(4, -3)).toBe('pending');
+    expect(calendarGesture(0, 80)).toBe('scroll');
+    expect(calendarGesture(7, -30)).toBe('scroll');
+    expect(calendarGesture(-12, 12)).toBe('scroll');
+    expect(calendarGesture(-30, 5)).toBe('select');
+    expect(calendarGesture(30, -4)).toBe('select');
+  });
 
   it('跨週正反向拖曳都包含起迄日，從已選日期起拖則移除整段', () => {
     const dates = Array.from({ length: 14 }, (_, i) => `2027-02-${String(i + 1).padStart(2, '0')}`);
