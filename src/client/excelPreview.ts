@@ -122,7 +122,7 @@ function excelDateParts(serial: number) {
   return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate() };
 }
 
-/** 依 Excel 數字格式把數字變成文字，例如 (46986, '"$"#,##0') → '$46,986' */
+/** 依 Excel 數字格式把數字變成文字，例如 (45600, '"$"#,##0') → '$45,600' */
 export function formatNumber(n: number, fmt?: string): string {
   if (!Number.isFinite(n)) return '';
   if (!fmt || fmt === 'General') return general(n);

@@ -14,18 +14,18 @@ describe('舊版資料庫升級', () => {
       remarks TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (store_id, week_start)
     )`);
-    db.exec(`INSERT INTO week_meta VALUES (1, '2026-12-14', 185000, 'Emily', '備註')`);
+    db.exec(`INSERT INTO week_meta VALUES (1, '2026-12-14', 200000, 'Nova', '備註')`);
     const repo = createRepo(initDatabase(db));
     expect(repo.getWeekMeta(1, '2026-12-14')).toEqual({
       storeId: 1,
       weekStart: '2026-12-14',
-      revenueForecast: 185000,
+      revenueForecast: 200000,
       laborCostTarget: null,
-      dutyManager: 'Emily',
+      dutyManager: 'Nova',
       remarks: '備註',
     });
-    repo.saveWeekMeta({ ...repo.getWeekMeta(1, '2026-12-14'), laborCostTarget: 46986 });
-    expect(repo.getWeekMeta(1, '2026-12-14')).toMatchObject({ revenueForecast: 185000, laborCostTarget: 46986 });
+    repo.saveWeekMeta({ ...repo.getWeekMeta(1, '2026-12-14'), laborCostTarget: 45600 });
+    expect(repo.getWeekMeta(1, '2026-12-14')).toMatchObject({ revenueForecast: 200000, laborCostTarget: 45600 });
     // 再開一次不會重複加欄位
     expect(() => initDatabase(db)).not.toThrow();
   });

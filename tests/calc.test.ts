@@ -69,18 +69,18 @@ describe('每日統計與人力指標', () => {
   });
   it('手動填的人力成本目標取代營業額 × %，沒有營業額也能算目標時數', () => {
     const settings = { ...s, laborPctTarget: 18, avgWage: 190 };
-    const m = laborMetrics(185000, entries, [emp(1), emp(2), emp(3)], settings, 46986);
-    expect(m.targetCost).toBe(46986);
+    const m = laborMetrics(200000, entries, [emp(1), emp(2), emp(3)], settings, 45600);
+    expect(m.targetCost).toBe(45600);
     expect(m.targetCostManual).toBe(true);
-    expect(Math.round(m.targetHours!)).toBe(247);
-    expect(Math.round(m.diffHours!)).toBe(29 - 247);
-    expect(Math.round(m.targetProductivity!)).toBe(748);
+    expect(Math.round(m.targetHours!)).toBe(240);
+    expect(Math.round(m.diffHours!)).toBe(29 - 240);
+    expect(Math.round(m.targetProductivity!)).toBe(833);
     const noRevenue = laborMetrics(null, entries, [emp(1)], settings, 19000);
     expect(noRevenue.targetHours).toBe(100);
     expect(noRevenue.targetProductivity).toBeNull();
     expect(noRevenue.estLaborPct).toBeNull();
     // 沒填（null）就照舊用營業額計算
-    expect(laborMetrics(185000, entries, [emp(1)], settings, null).targetCost).toBe(33300);
+    expect(laborMetrics(200000, entries, [emp(1)], settings, null).targetCost).toBe(36000);
   });
   const basic = defaultSettings();
   basic.auto.peaks = [];
