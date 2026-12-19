@@ -7,7 +7,7 @@ import type { Availability, DayAvailability, Entry, SpecialDay } from '../../sha
 import { api } from '../api';
 import { useApp } from '../context';
 import { navigate, usePeriodKeys, useSwipe } from '../hooks';
-import { AvailabilityInput, availabilityText, commonAvailability, conflictsWithShift, invalidWindow } from '../components/availability';
+import { AvailabilityInput, availabilityText, commonAvailability, conflictsWithShift, dragSelection, invalidWindow } from '../components/availability';
 import { OFF_LABEL } from '../components/shift';
 import { SpecialBadge } from '../components/specialDays';
 import { Empty, Icon } from '../components/ui';
@@ -33,8 +33,9 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
   const [failed, setFailed] = useState(false);
   const reqId = useRef(0);
   const calRef = useRef<HTMLDivElement>(null);
-  // 滑鼠拖曳選取：起點、拖曳前的選取、加入或移除
-  const drag = useRef<{ anchor: string; base: string[]; add: boolean; moved: boolean } | null>(null);
+  const drag = useRef<{ pointerId: number; anchor: string; end: string | null } | null>(null);
+  const [preview, setPreview] = useState<string[] | null>(null);
+  const highlighted = preview ?? selected;
   const suppressClick = useRef(false);
 
   const load = useCallback(async () => {
@@ -55,6 +56,8 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
   }, [load, run]);
 
   useEffect(() => {
+    drag.current = null;
+    setPreview(null);
     setSelected([]);
     setOverride(null);
     setSavedDays(0);
@@ -100,27 +103,34 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
     const removing = days.every((d) => selected.includes(d));
     select(removing ? selected.filter((d) => !days.includes(d)) : [...new Set([...selected, ...days])].sort());
   };
-  // 電腦：按住滑鼠拖過多天，一次選取（或取消）整段日期
-  const dayAt = (t: EventTarget | null) => (t instanceof Element ? (t.closest('[data-date]') as HTMLElement | null)?.dataset.date : undefined);
-  const onPointerDown = (e: ReactPointerEvent) => {
-    const d = dayAt(e.target);
+  const onPointerDown = (e: ReactPointerEvent<HTMLButtonElement>, anchor: string) => {
+    if (!e.isPrimary || e.button !== 0 || !editable || busy) return;
     suppressClick.current = false;
-    if (e.pointerType !== 'mouse' || e.button !== 0 || !d || !editable || busy) return;
-    drag.current = { anchor: d, base: selected, add: !selected.includes(d), moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { pointerId: e.pointerId, anchor, end: null };
   };
-  const onPointerOver = (e: ReactPointerEvent) => {
+  // 觸控時事件會留在起點，依螢幕座標判斷手指下的日期。放開前只預覽，取消時保留原選取。
+  const updateDrag = (e: ReactPointerEvent) => {
     const g = drag.current;
-    const d = dayAt(e.target);
-    if (!g || !d || !(e.buttons & 1)) return;
-    if (d === g.anchor && !g.moved) return;
-    g.moved = true;
-    const [a, b] = g.anchor < d ? [g.anchor, d] : [d, g.anchor];
-    const range = dates.filter((x) => x >= a && x <= b);
-    select(g.add ? [...new Set([...g.base, ...range])].sort() : g.base.filter((x) => !range.includes(x)));
+    if (!g || g.pointerId !== e.pointerId || !editable || busy) return;
+    const day = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLButtonElement>('.av-day[data-date]');
+    const d = day?.dataset.date;
+    if (!d || !calRef.current?.contains(day) || d === (g.end ?? g.anchor)) return;
+    g.end = d;
+    setPreview(dragSelection(dates, selected, g.anchor, d));
   };
-  const endDrag = () => {
-    if (drag.current?.moved) suppressClick.current = true;
+  const endDrag = (e: ReactPointerEvent) => {
+    const g = drag.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    if (e.type === 'pointerup' && editable && !busy) {
+      updateDrag(e);
+      if (g.end) {
+        suppressClick.current = true;
+        select(dragSelection(dates, selected, g.anchor, g.end));
+      }
+    }
     drag.current = null;
+    setPreview(null);
   };
   const future = dates.filter((d) => d >= today);
   const groups = [
@@ -143,6 +153,7 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
     if (!editable) return '僅供檢視';
     if (!view) return '載入中…';
     if (busy) return '儲存中…';
+    if (preview) return `已選 ${preview.length} 天`;
     if (failed) return '儲存失敗，請重試';
     if (dirty) return '尚未儲存';
     if (selected.length) return `已選 ${selected.length} 天`;
@@ -220,7 +231,7 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
                     <>
                       先選日期，再選可上班時段並按「儲存」。可多選，點星期可整月選取。
                       <span className="hover-only">按住滑鼠拖過多天可一次選取。</span>
-                      <span className="touch-only">左右滑動月曆可換月。</span>
+                      <span className="touch-only">拖曳日期可連選多天，從已選日期拖曳可取消。左右滑動星期列可換月，上下捲動請從日期格外開始。</span>
                       未填視為全天可，休假優先。
                     </>
                   )
@@ -259,10 +270,10 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
         <div
           className="calendar av-calendar"
           ref={calRef}
-          onPointerDown={onPointerDown}
-          onPointerOver={onPointerOver}
+          onPointerMove={updateDrag}
           onPointerUp={endDrag}
-          onPointerLeave={(e) => !(e.buttons & 1) && endDrag()}
+          onPointerCancel={endDrag}
+          onLostPointerCapture={endDrag}
         >
           {WEEKDAY_ZH.map((w, i) => (
             <button
@@ -291,7 +302,7 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
               isWeekend(d) ? 'weekend' : '',
               d === today ? 'today' : '',
               d < today ? 'past' : '',
-              selected.includes(d) ? 'selected' : '',
+              highlighted.includes(d) ? 'selected' : '',
               sp?.minStaff ? 'special' : '',
             ]
               .filter(Boolean)
@@ -300,17 +311,19 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
               <button
                 key={d}
                 data-date={d}
+                data-no-swipe={editable && !busy ? '' : undefined}
+                onPointerDown={(e) => onPointerDown(e, d)}
                 className={cls}
                 disabled={!editable || busy}
-                onClick={() => {
-                  if (suppressClick.current) suppressClick.current = false;
-                  else toggleDays([d]);
+                onClick={(e) => {
+                  if (!suppressClick.current || e.detail === 0) toggleDays([d]);
+                  suppressClick.current = false;
                 }}
-                aria-pressed={selected.includes(d)}
+                aria-pressed={highlighted.includes(d)}
               >
                 <div className="cal-top">
                   <span className="cal-num">{Number(d.slice(8))}</span>
-                  {selected.includes(d) && <Icon name="check" size={14} />}
+                  {highlighted.includes(d) && <Icon name="check" size={14} />}
                 </div>
                 <SpecialBadge sp={sp} fmt={fmt} />
                 <span className="av-text">{av.kind === 'any' ? '可' : availabilityText(av, fmt)}</span>
@@ -343,7 +356,7 @@ export function AvailabilityView({ employeeId, month }: { employeeId: number | n
       </div>
 
       {selecting && (
-        <div className="av-action-bar no-print">
+        <div className="av-action-bar no-print" style={preview ? { visibility: 'hidden' } : undefined}>
           <div className="ab-head">
             <b>{selected.length === 1 ? shortDate(selected[0]) : `已選 ${selected.length} 天`}</b>
             <button className="btn small" disabled={busy} onClick={() => toggleDays(selected)}>

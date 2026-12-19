@@ -3,6 +3,13 @@ import { formatTime, timeOptions, type TimeFormat } from '../../shared/time';
 import type { AvailabilityKind, DayAvailability, Entry } from '../../shared/types';
 import { Segmented } from './ui';
 
+/** 拖曳以起點決定整段加入或移除，區間外維持原來的選取。 */
+export function dragSelection(dates: string[], selected: string[], anchor: string, end: string): string[] {
+  const [from, to] = anchor < end ? [anchor, end] : [end, anchor];
+  const add = !selected.includes(anchor);
+  return dates.filter((d) => (d >= from && d <= to ? add : selected.includes(d)));
+}
+
 export function availabilityText(av: DayAvailability, fmt: TimeFormat): string {
   if (av.kind === 'none') return '不可';
   if (av.kind === 'any') return '可';

@@ -5,6 +5,7 @@ import {
   AvailabilityInput,
   commonAvailability,
   conflictsWithShift,
+  dragSelection,
   invalidWindow,
 } from '../src/client/components/availability';
 import { employeeInputs } from '../src/client/views/employeeInputs';
@@ -90,6 +91,16 @@ describe('員工排班參數', () => {
 describe('可上班月曆', () => {
   const late: DayAvailability = { kind: 'window', from: 17.25, to: 24.75 };
   const none: DayAvailability = { kind: 'none', from: null, to: null };
+
+  it('跨週正反向拖曳都包含起迄日，從已選日期起拖則移除整段', () => {
+    const dates = Array.from({ length: 14 }, (_, i) => `2027-02-${String(i + 1).padStart(2, '0')}`);
+    const base = [dates[0], dates[7], dates[13]];
+    const added = [dates[0], ...dates.slice(5, 10), dates[13]];
+    expect(dragSelection(dates, base, dates[5], dates[9])).toEqual(added);
+    expect(dragSelection(dates, base, dates[9], dates[5])).toEqual(added);
+    expect(dragSelection(dates, added, dates[9], dates[5])).toEqual([dates[0], dates[13]]);
+    expect(dragSelection(dates, base, dates[7], dates[7])).toEqual([dates[0], dates[13]]);
+  });
 
   it('尚未選日期也能看見返回和儲存狀態，停用的員工只能檢視', () => {
     const render = (employeeId: number) => renderToStaticMarkup(createElement(AvailabilityView, { employeeId, month: '2026-12' }));

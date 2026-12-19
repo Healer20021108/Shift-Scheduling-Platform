@@ -110,7 +110,11 @@ export function useSwipe(
       el.style.opacity = '';
     };
     const onStart = (e: TouchEvent) => {
-      if (e.touches.length !== 1 || busyTarget(e.target) || inHorizontalScroller(e.target as Element, el)) {
+      const target = e.target;
+      if (
+        e.touches.length !== 1 || !(target instanceof Element) || busyTarget(target) ||
+        target.closest('[data-no-swipe]') || inHorizontalScroller(target, el)
+      ) {
         start = null;
         return;
       }

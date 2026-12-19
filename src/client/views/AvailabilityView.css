@@ -1,6 +1,9 @@
 .av-page .av-emp-select {
   max-width: 100%;
 }
+.av-calendar .av-day:enabled {
+  touch-action: pinch-zoom;
+}
 .av-calendar .av-entry {
   overflow-wrap: anywhere;
 }
