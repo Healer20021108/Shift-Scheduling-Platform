@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { settingsIssue } from '../../shared/settings';
+import { ServerPassword } from '../components/ChangePassword';
 import { SettingNumber } from '../components/SettingNumber';
 import { DemandSummary } from '../components/DemandSummary';
 import { BusinessHoursEditor } from '../components/BusinessHoursEditor';
 import { navigate } from '../hooks';
 import type { Store, StoreSettings } from '../../shared/types';
+import { currentName, storeLogin } from '../StoreAccess';
 import { api } from '../api';
 import { useApp } from '../context';
 import { Icon, Modal, Segmented, TimeSelect } from '../components/ui';
@@ -31,7 +33,7 @@ function reveal(section: string) {
 }
 
 export function SettingsView({ section, onGuide }: { onGuide: () => void; section?: 'auto-rules' | 'special-days' | 'data' }) {
-  const { store, stores, canEdit, authRequired, run, replaceStore, reloadStores, selectStore, timeFormat, setTimeFormat, logout, allEmployees, employees, notify } = useApp();
+  const { store, stores, canEdit, run, replaceStore, reloadStores, selectStore, timeFormat, setTimeFormat, allEmployees, employees, notify } = useApp();
   const [adding, setAdding] = useState(false);
   useEffect(() => {
     if (section) reveal(section);
@@ -122,7 +124,8 @@ export function SettingsView({ section, onGuide }: { onGuide: () => void; sectio
         <section className="card store-basics" id="basic">
           <div className="toolbar">
             <h2>門市基本設定</h2>
-            {canEdit && (
+            {!LOCAL_MODE && currentName() && <ServerPassword name={store!.name} />}
+            {canEdit && !storeLogin && (
               <button className="btn small" onClick={() => setAdding(true)}>
                 <Icon name="plus" size={15} /> 新增門市
               </button>
@@ -130,8 +133,8 @@ export function SettingsView({ section, onGuide }: { onGuide: () => void; sectio
           </div>
           <div className="store-fields">
             <label className="field">
-              <span>門市名稱</span>
-              <input maxLength={50} value={name} onChange={(e) => setName(e.target.value)} />
+              <span>門市名稱{currentName() && '（固定）'}</span>
+              <input readOnly={!!currentName()} maxLength={50} value={name} onChange={(e) => setName(e.target.value)} />
             </label>
             <label className="field">
               <span>每時段最少人數</span>
@@ -277,7 +280,7 @@ export function SettingsView({ section, onGuide }: { onGuide: () => void; sectio
           </fieldset>
         </details>
         <details className="advanced-settings">
-          <summary>顯示與管理<small>時間格式{canEdit && stores.length > 1 && '、刪除門市'}{authRequired && canEdit && '、登出'}</small></summary>
+          <summary>顯示與管理<small>時間格式{canEdit && stores.length > 1 && '、刪除門市'}</small></summary>
           <section className="card">
             <h2>顯示</h2>
             <div className="field inline">
@@ -300,17 +303,12 @@ export function SettingsView({ section, onGuide }: { onGuide: () => void; sectio
               <button className="btn small danger-ghost" disabled={saving} onClick={removeStore}>刪除此門市</button>
             </section>
           )}
-          {authRequired && canEdit && (
-            <section className="card">
-              <button className="btn" onClick={logout}>登出管理者</button>
-            </section>
-          )}
         </details>
         {LOCAL_MODE && (
           <details className="advanced-settings" id="data" open={SYNC_AVAILABLE || undefined}>
             <summary>資料與備份<small>{SYNC_AVAILABLE ? '雲端同步、' : ''}下載備份、還原或清除本機資料</small></summary>
             {SYNC_AVAILABLE && <SyncCard />}
-            {SYNC_AVAILABLE && <LegacyCard />}
+            {SYNC_AVAILABLE && !currentName() && <LegacyCard />}
             <LocalDataCard />
           </details>
         )}

@@ -3,7 +3,7 @@ import { todayLocal } from '../../shared/dates';
 import { useApp } from '../context';
 import { SYNC_AVAILABLE } from './mode';
 import { sync, useSyncedStore } from './syncHooks';
-import { exportBackup, importBackup, resetLocalData } from './transport';
+import { exportBackup, resetLocalData } from './transport';
 
 const NOTICE_KEY = 'shift.localNotice';
 
@@ -14,14 +14,15 @@ const isStandalone = () =>
 /** 畫面上方的試用版說明（按「知道了」後不再顯示） */
 export function LocalNotice(): ReactElement | null {
   const [hidden, setHidden] = useState(() => localStorage.getItem(NOTICE_KEY) === '1');
-  if (hidden) return null;
+  const active = useSyncedStore();
+  if (hidden || active) return null;
   const iosBrowser = isIos() && !isStandalone();
   return (
     <div className="local-notice no-print" role="note">
       <div>
         {SYNC_AVAILABLE ? (
           <>
-            <b>不用登入就能使用</b>　班表存在這台裝置的瀏覽器。要在手機、平板、電腦之間使用同一份班表，按右上角「雲端同步」，輸入店名和密碼。
+            <b>本機試用</b>　班表只存在這台裝置。按「切換門市」登入，或建立門市時勾選複製本機資料。
           </>
         ) : (
           <>
@@ -136,8 +137,7 @@ export function LocalDataCard(): ReactElement | null {
     if (!window.confirm(`用「${file.name}」還原？這台裝置目前的資料會被取代。${alsoCloud}`)) return;
     setBusy(true);
     try {
-      await importBackup(new Uint8Array(await file.arrayBuffer()));
-      sync.markChanged();
+      await sync.restore(new Uint8Array(await file.arrayBuffer()));
       window.location.reload();
     } catch (err) {
       notify(err instanceof Error ? err.message : String(err), 'error');
@@ -180,9 +180,9 @@ export function LocalDataCard(): ReactElement | null {
         <button className="btn" onClick={() => fileRef.current?.click()} disabled={busy}>
           從備份還原
         </button>
-        <button className="btn danger-ghost" onClick={reset} disabled={busy}>
+        {!synced && <button className="btn danger-ghost" onClick={reset} disabled={busy}>
           清除資料，回到示範資料
-        </button>
+        </button>}
         <input
           ref={fileRef}
           type="file"

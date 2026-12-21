@@ -1,3 +1,4 @@
+import { databaseKey } from './accounts';
 import type { LocalResponse } from './backend';
 import type { WorkerReply, WorkerRequestInput } from './protocol';
 
@@ -7,7 +8,7 @@ const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Err
 
 function getWorker(): Worker {
   if (worker) return worker;
-  worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+  worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: databaseKey() });
   worker.onmessage = (e: MessageEvent<WorkerReply>) => {
     const p = pending.get(e.data.id);
     if (!p) return;
@@ -47,3 +48,6 @@ export const exportBackup = () => call<Uint8Array>({ kind: 'export' });
 export const importBackup = (bytes: Uint8Array) => call<null>({ kind: 'import', bytes }, [bytes.buffer]);
 export const resetLocalData = () => call<null>({ kind: 'reset' });
 export const importTables = (tables: Record<string, Record<string, unknown>[]>) => call<null>({ kind: 'importTables', tables });
+
+export const prepareStore = (name: string, bytes?: Uint8Array, storeId?: number) =>
+  call<Uint8Array>({ kind: 'prepare', name, bytes, storeId });

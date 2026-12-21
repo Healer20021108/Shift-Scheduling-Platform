@@ -12,3 +12,4 @@ export const SyncButton: typeof Local.SyncButton = () => null as never;
 export const SyncBanner: typeof Local.SyncBanner = () => null;
 export const SyncCard: typeof Local.SyncCard = () => null as never;
 export const LegacyCard: typeof Local.LegacyCard = () => null;
+export const cloudAccess = null as unknown as typeof Local.cloudAccess;

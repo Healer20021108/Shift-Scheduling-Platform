@@ -189,9 +189,6 @@ h3 {
   color: #6b3d00;
   border-color: transparent;
 }
-.sync-form .segmented {
-  align-self: flex-start;
-}
 .sync-facts {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -3103,4 +3100,50 @@ th .special-badge {
   .excel-sheet {
     zoom: var(--print-zoom) !important;
   }
+}
+
+/* 門市登入與切換 */
+.store-welcome {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 14px;
+  background: linear-gradient(155deg, #e8eff8, var(--bg) 55%);
+}
+.store-panel {
+  width: min(100%, 424px);
+  min-width: 0;
+  background: var(--surface);
+  padding: clamp(18px, 5vw, 32px);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: 0 14px 45px #1f3a5f12;
+}
+.store-brand, .store-current, .store-list .btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--navy);
+}
+.store-brand { font-weight: 700; }
+.store-panel h1 { color: var(--navy); font-size: 24px; margin: 22px 0 18px; }
+.store-current, .store-list .btn { justify-content: space-between; }
+.store-current { border-bottom: 1px solid var(--border); padding-bottom: 14px; }
+.store-current strong { display: block; font-size: 18px; overflow-wrap: anywhere; }
+.store-list { display: grid; gap: 8px; }
+.store-list .btn span { white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.store-list .btn small { color: var(--navy-2); }
+.store-form .segmented { width: 100%; }
+.store-form .segmented button { flex: 1; }
+.store-form input:not([type=checkbox]), .store-form .btn.primary { min-height: 44px; }
+.store-form small { line-height: 1.6; }
+.store-brand .btn { background: var(--navy); }
+
+@media (max-width: 900px) {
+  .topbar .sync-btn span { display: none; }
+  .topbar .store-name { min-width: 0; }
+}
+@media (max-width: 400px) {
+  .topbar:has(.store-name) { padding-inline: 8px; gap: 6px; }
+  .topbar:has(.store-name) .btn.small { padding-inline: 8px; }
 }

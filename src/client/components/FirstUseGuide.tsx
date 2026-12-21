@@ -6,8 +6,8 @@ import './FirstUseGuide.css';
 const editing = [
   {
     view: 'settings', icon: 'settings', label: '設定', title: '先設定你的門市',
-    text: '在「設定」按「新增門市」，輸入店名，再確認營業時間與每時段最少人數。想先試排，也可以直接用示範門市。',
-    tip: SYNC_AVAILABLE ? '已有雲端班表？請到「雲端同步」登入已有的店。'
+    text: SYNC_AVAILABLE || !LOCAL_MODE ? '在「設定」確認營業時間與每時段最少人數。' : '在「設定」按「新增門市」，輸入店名，再確認營業時間與每時段最少人數。想先試排，也可以直接用示範門市。',
+    tip: SYNC_AVAILABLE || !LOCAL_MODE ? '按「切換門市」就能登入其他店、建立門市或登出此店。'
       : LOCAL_MODE ? '資料保存在這台裝置，換裝置前請到設定下載備份。' : '有多間門市時，可在畫面上方切換。',
   },
   {

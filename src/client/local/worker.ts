@@ -4,18 +4,20 @@
  */
 import initSqlJs from 'sql.js';
 import wasmUrl from 'sql.js/dist/sql-wasm-browser.wasm?url';
-import { createLocalBackend, type LocalBackend } from './backend';
+import { createLocalBackend, singleStore, type LocalBackend } from './backend';
 import { idbGet, idbSet } from './idb';
 import type { WorkerReply, WorkerRequest } from './protocol';
 
-const KEY = 'database';
+const KEY = self.name || 'database';
+const cloud = KEY.startsWith('cloud:');
+const sql = initSqlJs({ locateFile: () => wasmUrl });
 const scope = self as unknown as {
   onmessage: ((e: MessageEvent<WorkerRequest>) => void) | null;
   postMessage(msg: WorkerReply): void;
 };
 
 // 同一支手機開了好幾個分頁時，其他分頁存檔後這裡要重新讀取，避免互相覆蓋
-const channel = new BroadcastChannel('shift-scheduling-db');
+const channel = new BroadcastChannel('shift-scheduling-db:' + KEY);
 let stale = false;
 channel.onmessage = () => {
   stale = true;
@@ -27,12 +29,14 @@ async function save(b: LocalBackend) {
 }
 
 const ready: Promise<LocalBackend> = (async () => {
-  const SQL = await initSqlJs({ locateFile: () => wasmUrl });
+  const SQL = await sql;
   const stored = await idbGet<Uint8Array>(KEY);
+  if (cloud && !stored) throw new Error('無法讀取門市，請重新登入');
   let backend: LocalBackend;
   try {
     backend = createLocalBackend(SQL, stored ?? null);
   } catch (err) {
+    if (cloud) throw err;
     // 存的資料壞掉了：先另外保留一份，再從示範資料開始
     if (stored) await idbSet(`${KEY}-damaged-${Date.now()}`, stored);
     console.error(err);
@@ -53,7 +57,15 @@ async function current(): Promise<LocalBackend> {
 }
 
 async function process(msg: WorkerRequest): Promise<WorkerReply> {
+  if (msg.kind === 'prepare') {
+    const bytes = msg.storeId ? (await current()).exportBytes() : msg.bytes;
+    return { id: msg.id, ok: true, result: singleStore(await sql, msg.name, bytes, msg.storeId) };
+  }
   const b = await current();
+  if (cloud && (msg.kind === 'reset' || msg.kind === 'importTables' ||
+    (msg.kind === 'request' && msg.method === 'POST' && msg.path === '/stores'))) {
+    throw new Error('每個登入只能使用一間門市');
+  }
   switch (msg.kind) {
     case 'request': {
       const result = await b.handle(msg.method, msg.path, msg.body);

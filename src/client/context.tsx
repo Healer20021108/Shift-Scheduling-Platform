@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Employee, Store } from '../shared/types';
 import type { TimeFormat } from '../shared/time';
-import { api, setUnauthorizedHandler, tokenStore } from './api';
+import { api } from './api';
+import { LOCAL_MODE, SYNC_AVAILABLE } from '@local';
 
 interface Toast {
   id: number;
@@ -19,10 +20,7 @@ interface AppState {
   allEmployees: Employee[];
   employees: Employee[];
   reloadEmployees: () => Promise<void>;
-  authRequired: boolean;
   canEdit: boolean;
-  login: (password: string) => Promise<void>;
-  logout: () => void;
   timeFormat: TimeFormat;
   setTimeFormat: (f: TimeFormat) => void;
   toasts: Toast[];
@@ -40,11 +38,10 @@ const TIME_KEY = 'shift.timeFormat';
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [stores, setStores] = useState<Store[]>([]);
-  const [storeId, setStoreId] = useState<number | null>(() => Number(localStorage.getItem(STORE_KEY)) || null);
+  const [storeId, setStoreId] = useState<number | null>(() => LOCAL_MODE && !SYNC_AVAILABLE ? Number(localStorage.getItem(STORE_KEY)) || null : null);
   const [loadedEmployees, setLoadedEmployees] = useState<Employee[]>([]);
   const employeeRequest = useRef(0);
   const allEmployees = useMemo(() => loadedEmployees.filter((e) => e.storeId === storeId), [loadedEmployees, storeId]);
-  const [authRequired, setAuthRequired] = useState(false);
   const [canEdit, setCanEdit] = useState(false);
   const [timeFormat, setTimeFormat] = useState<TimeFormat>(() => {
     const saved = localStorage.getItem(TIME_KEY);
@@ -94,22 +91,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [storeId]);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => {
-      tokenStore.set(null);
-      setCanEdit(false);
-    });
     Promise.all([api.authStatus(), reloadStores()])
       .then(([status]) => {
-        setAuthRequired(status.authRequired);
         setCanEdit(status.canEdit);
-        if (status.authRequired && !status.canEdit) tokenStore.set(null);
       })
       .catch((err) => setLoadError(err instanceof Error ? err.message : String(err)))
       .finally(() => setReady(true));
   }, [reloadStores]);
 
   useEffect(() => {
-    if (storeId) localStorage.setItem(STORE_KEY, String(storeId));
+    if (storeId && LOCAL_MODE && !SYNC_AVAILABLE) localStorage.setItem(STORE_KEY, String(storeId));
     reloadEmployees().catch((err) => notify(err.message, 'error'));
   }, [storeId, reloadEmployees, notify]);
 
@@ -122,17 +113,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     allEmployees,
     employees: useMemo(() => allEmployees.filter((e) => e.active), [allEmployees]),
     reloadEmployees,
-    authRequired,
     canEdit,
-    login: async (password) => {
-      const { token } = await api.login(password);
-      tokenStore.set(token);
-      setCanEdit(true);
-    },
-    logout: () => {
-      tokenStore.set(null);
-      setCanEdit(!authRequired);
-    },
     timeFormat,
     setTimeFormat,
     toasts,

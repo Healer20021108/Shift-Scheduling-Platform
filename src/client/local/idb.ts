@@ -28,3 +28,4 @@ async function tx<T>(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => ID
 
 export const idbGet = <T>(key: string) => tx<T | undefined>('readonly', (s) => s.get(key));
 export const idbSet = (key: string, value: unknown) => tx('readwrite', (s) => s.put(value, key)).then(() => undefined);
+export const idbDelete = (key: string) => tx('readwrite', (s) => s.delete(key));

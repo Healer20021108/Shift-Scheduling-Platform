@@ -164,12 +164,12 @@ export interface RouteOptions {
   serverCompute?: boolean;
 }
 
-export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>, { serverCompute = true }: RouteOptions = {}): Router {
+export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth> | null, { serverCompute = true }: RouteOptions = {}): Router {
   const r = Router();
 
   const store = (req: Request) => {
     const s = repo.getStore(intParam(req.params.storeId, '門市'));
-    if (!s) throw new HttpError(404, '找不到門市');
+    if (!s || (auth && auth.current(req) !== s.id)) throw new HttpError(404, '找不到門市');
     return s;
   };
 
@@ -181,28 +181,41 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>, { 
     return { from, to };
   };
 
-  r.use(auth.requireEditor);
-
-  // ---------- 登入 ----------
   r.get('/auth/status', (req, res) => {
-    res.json({ authRequired: auth.enabled, canEdit: auth.canEdit(req), compute: serverCompute ? 'server' : 'client' });
+    res.json({ authRequired: !!auth, canEdit: !auth || !!auth.current(req), compute: serverCompute ? 'server' : 'client' });
   });
 
-  r.post('/auth/login', async (req, res) => {
-    if (!auth.enabled) return res.json({ token: null });
-    if (!auth.checkPassword(req.body?.password)) {
-      await new Promise((ok) => setTimeout(ok, 600));
-      throw new HttpError(401, '密碼錯誤');
-    }
-    res.json({ token: auth.issueToken() });
-  });
+  if (auth) {
+    r.get('/auth/options', (_req, res) => res.json(auth.options()));
+    r.post('/auth/login', async (req, res) => {
+      const { name, password, create, adminPassword } = req.body ?? {};
+      if (typeof name !== 'string' || typeof password !== 'string') throw new HttpError(400, '請輸入店名與密碼');
+      res.json(await auth.login(name.trim(), password, create === true, adminPassword));
+    });
+    r.post('/auth/password', async (req, res) => {
+      const { old, next } = req.body ?? {};
+      if (typeof old !== 'string' || typeof next !== 'string') throw new HttpError(400, '請輸入密碼');
+      await auth.changePassword(req, old, next);
+      res.status(204).end();
+    });
+    r.post('/auth/logout', (req, res) => {
+      auth.logout(req);
+      res.status(204).end();
+    });
+    r.use((req, _res, next) => {
+      if (!auth.current(req)) throw new HttpError(401, '請先登入門市');
+      next();
+    });
+  }
 
   // ---------- 門市 ----------
-  r.get('/stores', (_req, res) => {
-    res.json(repo.listStores());
+  r.get('/stores', (req, res) => {
+    const id = auth?.current(req);
+    res.json(auth ? (id ? [repo.getStore(id)] : []) : repo.listStores());
   });
 
   r.post('/stores', (req, res) => {
+    if (auth) throw new HttpError(403, '請使用「建立門市」設定獨立密碼');
     const name = str(req.body?.name, 50);
     if (!name) throw new HttpError(400, '請輸入門市名稱');
     const settings = req.body?.settings ? parseSettings(req.body.settings) : normalizeSettings(null);
@@ -212,11 +225,13 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>, { 
   r.put('/stores/:storeId', (req, res) => {
     const s = store(req);
     const name = str(req.body?.name, 50) || s.name;
+    if (auth && name !== s.name) throw new HttpError(400, '登入店名不可修改');
     res.json(repo.updateStore(s.id, name, parseSettings(req.body?.settings ?? s.settings)));
   });
 
   r.delete('/stores/:storeId', (req, res) => {
     const s = store(req);
+    if (auth) throw new HttpError(403, '無法刪除登入中的門市');
     if (repo.listStores().length <= 1) throw new HttpError(400, '至少要保留一間門市');
     repo.deleteStore(s.id);
     res.status(204).end();
@@ -317,12 +332,14 @@ export function createRoutes(repo: Repo, auth: ReturnType<typeof createAuth>, { 
 
   r.put('/employees/:id', (req, res) => {
     const existing = repo.getEmployee(intParam(req.params.id, '員工'));
-    if (!existing) throw new HttpError(404, '找不到員工');
+    if (!existing || (auth && existing.storeId !== auth.current(req))) throw new HttpError(404, '找不到員工');
     res.json(repo.saveEmployee({ ...parseEmployee(req.body ?? {}, existing.storeId, existing), id: existing.id }));
   });
 
   r.delete('/employees/:id', (req, res) => {
-    repo.deleteEmployee(intParam(req.params.id, '員工'));
+    const id = intParam(req.params.id, '員工');
+    if (auth && repo.getEmployee(id)?.storeId !== auth.current(req)) throw new HttpError(404, '找不到員工');
+    repo.deleteEmployee(id);
     res.status(204).end();
   });
 

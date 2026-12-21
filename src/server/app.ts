@@ -18,7 +18,7 @@ export function createApp(opts: AppOptions) {
   const db = openDatabase(opts.dbPath);
   const repo = createRepo(db);
   seedIfEmpty(repo, opts.seedDemo ?? true);
-  const auth = createAuth(opts.adminPassword);
+  const auth = createAuth(db, repo, opts.adminPassword);
 
   const app = express();
   app.disable('x-powered-by');

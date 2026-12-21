@@ -18,5 +18,5 @@ const { app } = createApp({
 app.listen(port, '0.0.0.0', () => {
   console.log(`排班系統已啟動：http://localhost:${port}`);
   console.log(`資料庫位置：${join(dataDir, 'schedule.db')}`);
-  if (!adminPassword) console.warn('⚠ 尚未設定 ADMIN_PASSWORD，任何能連上的人都能修改班表。');
+  if (!adminPassword) console.warn('⚠ 尚未設定 ADMIN_PASSWORD，未設個別密碼的門市會公開，任何人都能建立門市。');
 });

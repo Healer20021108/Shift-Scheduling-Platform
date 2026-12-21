@@ -4,10 +4,11 @@
  * 雲端每次存檔都會加版本號：上傳時版本對不上，代表另一台裝置先改過，交給使用者決定要留哪一份。
  */
 import { deriveSyncKey, toHex } from '../../shared/syncKey';
-import { exportBackup, importBackup, importTables, onLocalChange } from './transport';
+import { accounts, dirtyKey, initAccounts, mounted, type Saved } from './accounts';
+import { idbDelete, idbGet, idbSet } from './idb';
+import { returnToSchedule } from '../sessions';
+import { exportBackup, importBackup, importTables, onLocalChange, prepareStore } from './transport';
 
-const SAVED_KEY = 'shift.sync';
-const DIRTY_KEY = 'shift.sync.dirty';
 const PUSH_DELAY = 1500;
 const CHECK_EVERY = 60_000;
 
@@ -16,17 +17,6 @@ export interface SyncMeta {
   version: number;
   updatedAt: number | null;
   size: number;
-}
-
-interface Saved {
-  /** 使用者輸入的店名 */
-  store: string;
-  token: string;
-  /** 這台裝置最後一次和雲端一致時的雲端版本 */
-  version: number;
-  /** 那時候這台裝置資料的雜湊，用來判斷之後有沒有修改 */
-  hash: string;
-  syncedAt: number | null;
 }
 
 export type SyncStatus =
@@ -62,27 +52,23 @@ export class SyncError extends Error {
 }
 
 function readSaved(): Saved | null {
-  try {
-    const v = JSON.parse(localStorage.getItem(SAVED_KEY) ?? 'null');
-    return v && typeof v.store === 'string' && typeof v.token === 'string' ? v : null;
-  } catch {
-    return null;
-  }
+  if (!mounted) return null;
+  const s = accounts.read(mounted.store);
+  return s?.database === mounted.database && s.token === mounted.token ? s : null;
 }
 
-function writeSaved(s: Saved | null) {
-  if (s) localStorage.setItem(SAVED_KEY, JSON.stringify(s));
-  else localStorage.removeItem(SAVED_KEY);
+function writeSaved(s: Saved) {
+  if (readSaved()) accounts.save(s);
 }
 
 /** 修改計數：上傳期間又有新的修改時，上傳完仍算有修改 */
-const dirtyCount = () => Number(localStorage.getItem(DIRTY_KEY) ?? 0);
+const dirtyCount = () => mounted ? Number(localStorage.getItem(dirtyKey(mounted)) ?? 0) : 0;
 const isDirty = () => dirtyCount() > 0;
 function markDirty() {
-  localStorage.setItem(DIRTY_KEY, String(dirtyCount() + 1));
+  if (mounted) localStorage.setItem(dirtyKey(mounted), String(dirtyCount() + 1));
 }
 function clearDirty(seen?: number) {
-  if (seen === undefined || dirtyCount() === seen) localStorage.removeItem(DIRTY_KEY);
+  if (mounted && (seen === undefined || dirtyCount() === seen)) localStorage.removeItem(dirtyKey(mounted));
 }
 
 let state: SyncState = { store: null, status: 'off', syncedAt: null, message: '', remote: null };
@@ -134,7 +120,7 @@ async function call(
   }
   let res: Response;
   try {
-    res = await fetch(`${import.meta.env.BASE_URL}api/sync${path}`, { method, headers, body, cache: 'no-store' });
+    res = await fetch(`${import.meta.env.BASE_URL}api/sync${path}`, { method, headers, body, cache: 'no-store', signal: AbortSignal.timeout(12000) });
   } catch {
     throw new SyncError(0, '無法連線到雲端，請檢查網路');
   }
@@ -172,7 +158,11 @@ function exclusive<T>(fn: () => Promise<T>): Promise<T> {
 function handleFailure(err: unknown) {
   if (err instanceof SyncError) {
     if (err.status === 0) return set({ status: 'offline', message: err.message });
-    if (err.status === 401) return set({ status: 'expired', message: err.message });
+    if (err.status === 401) {
+      const s = readSaved();
+      if (s) writeSaved({ ...s, expired: true });
+      return set({ status: 'expired', message: err.message });
+    }
     if (err.status === 409) return set({ status: 'conflict', message: err.message, remote: err.data as unknown as SyncMeta });
   }
   set({ status: 'error', message: err instanceof Error ? err.message : String(err) });
@@ -204,18 +194,22 @@ async function pushNow(force = false): Promise<void> {
   refreshFromSaved();
 }
 
+async function download(store: string, token: string) {
+  const res = await call(store, 'GET', '/data', { token });
+  const version = Number(res.headers.get('X-Sync-Version'));
+  const body = new Uint8Array(await res.arrayBuffer());
+  if (!body.length) throw new Error('雲端尚無班表');
+  const raw = res.headers.get('X-Sync-Encoding') === 'gzip' ? await gunzip(body) : body;
+  return { raw, version };
+}
+
 /** 下載雲端的資料，取代這台裝置的資料 */
 async function pullNow(): Promise<void> {
   const s = readSaved();
   if (!s) return;
   set({ status: 'syncing', message: '' });
-  const res = await call(s.store, 'GET', '/data', { token: s.token });
-  const version = Number(res.headers.get('X-Sync-Version'));
-  const body = new Uint8Array(await res.arrayBuffer());
-  if (body.length > 0) {
-    const raw = res.headers.get('X-Sync-Encoding') === 'gzip' ? await gunzip(body) : body;
-    await importBackup(raw);
-  }
+  const { raw, version } = await download(s.store, s.token);
+  await importBackup(raw);
   // 匯入後資料庫會補上新版的欄位，用匯入後的內容當作基準
   const hash = await sha256(await exportBackup());
   writeSaved({ ...s, version, hash, syncedAt: Date.now() });
@@ -265,6 +259,7 @@ async function checkRemote(apply: boolean): Promise<void> {
 
 /** 開啟網頁時：先和雲端對齊，再顯示畫面 */
 export async function startSync(): Promise<void> {
+  await initAccounts();
   onLocalChange(() => {
     if (!readSaved()) return;
     markDirty();
@@ -274,10 +269,17 @@ export async function startSync(): Promise<void> {
     }
   });
   const s = readSaved();
-  refreshFromSaved();
-  if (s) {
+  refreshFromSaved(s?.expired ? 'expired' : undefined);
+  if (s && !s.expired) {
     try {
       await exclusive(async () => {
+        if (!(await idbGet(s.database))) {
+          if (isDirty()) throw new Error('找不到尚未上傳的班表，請檢查瀏覽器儲存空間');
+          const { raw, version } = await download(s.store, s.token);
+          await idbSet(s.database, raw);
+          writeSaved({ ...s, version, hash: await sha256(raw) });
+          return;
+        }
         if (isDirty()) return pushNow();
         const meta = await remoteMeta();
         if (meta && meta.version !== s.version) await pullNow();
@@ -296,46 +298,62 @@ export async function startSync(): Promise<void> {
   }, CHECK_EVERY);
 }
 
+// 切換時優先送出剛儲存的修改。離線或版本衝突時仍保留原門市的待同步標記。
+async function flushCurrent() {
+  if (isDirty() && state.status !== 'expired' && state.status !== 'conflict') {
+    await pushNow().catch(handleFailure);
+  }
+}
+
 export const sync = {
-  /** 第一次：用這台裝置的資料建立雲端同步 */
-  async create(store: string, password: string): Promise<void> {
-    const key = await deriveSyncKey(store, password);
-    const r = (await (await call(store, 'POST', '/create', { json: { key, device: deviceName() } })).json()) as SyncMeta & { token: string };
-    writeSaved({ store: r.name, token: r.token, version: r.version, hash: '', syncedAt: null });
-    await exclusive(() => pushNow(true)).catch((err) => {
-      handleFailure(err);
-      throw err;
-    });
-  },
-
-  /** 登入已有的店：下載雲端的資料取代這台裝置的資料（雲端還沒有資料時，上傳這台的） */
-  async login(store: string, password: string): Promise<'downloaded' | 'uploaded'> {
-    const key = await deriveSyncKey(store, password);
-    const r = (await (await call(store, 'POST', '/login', { json: { key, device: deviceName() } })).json()) as SyncMeta & { token: string };
-    writeSaved({ store: r.name, token: r.token, version: 0, hash: '', syncedAt: null });
-    try {
-      if (r.size === 0) {
-        await exclusive(() => pushNow(true));
-        return 'uploaded';
+  // 先準備好新門市的獨立資料庫才切換。舊分頁、舊計時器永遠不會讀到別家店的憑證。
+  login: (store: string, password: string, create: boolean, sourceId?: number) =>
+    exclusive(async () => {
+      await flushCurrent();
+      const key = await deriveSyncKey(store, password);
+      const initial = create ? await prepareStore(store, undefined, sourceId) : null;
+      const r = await (await call(store, 'POST', create ? '/create' : '/login', { json: { key, device: deviceName() } })).json() as SyncMeta & { token: string };
+      const previous = accounts.read(r.name);
+      if (previous && await idbGet(previous.database)) {
+        // 重新登入只更新憑證，未上傳的修改留給版本檢查處理。
+        accounts.save({ ...previous, token: r.token, expired: false });
+      } else {
+        const database = 'cloud:' + crypto.randomUUID();
+        let raw: Uint8Array;
+        let version: number;
+        if (r.size) {
+          ({ raw, version } = await download(r.name, r.token));
+        } else {
+          raw = initial ?? await prepareStore(r.name);
+          const packed = await gzip(raw);
+          const res = await call(r.name, 'PUT', '/data', {
+            token: r.token, bytes: packed ?? raw,
+            headers: { 'X-Sync-Base-Version': String(r.version), 'X-Sync-Encoding': packed ? 'gzip' : 'raw' },
+          });
+          version = (await res.json() as SyncMeta).version;
+        }
+        await idbSet(database, raw);
+        accounts.save({ store: r.name, token: r.token, database, version, hash: await sha256(raw), syncedAt: Date.now() });
       }
-      await exclusive(() => pullNow());
-      return 'downloaded';
-    } catch (err) {
-      handleFailure(err);
-      throw err;
-    }
-  },
+      accounts.select(r.name);
+      returnToSchedule();
+    }),
 
-  /** 登入失效時重新登入：保留這台裝置還沒上傳的修改 */
-  async relogin(password: string): Promise<void> {
-    const s = readSaved();
-    if (!s) return;
-    const key = await deriveSyncKey(s.store, password);
-    const r = (await (await call(s.store, 'POST', '/login', { json: { key, device: deviceName() } })).json()) as SyncMeta & { token: string };
-    writeSaved({ ...s, token: r.token });
-    set({ status: 'pending', message: '' });
-    await exclusive(() => checkRemote(false)).catch(handleFailure);
-  },
+  switchTo: (name: string) => exclusive(async () => {
+    await flushCurrent();
+    const target = accounts.read(name);
+    if (!target || target.expired) throw new SyncError(401, '請重新登入這間門市');
+    try {
+      await call(name, 'GET', '/meta', { token: target.token });
+    } catch (err) {
+      if (err instanceof SyncError && err.status === 401 && accounts.read(name)?.token === target.token) {
+        accounts.save({ ...target, expired: true });
+      }
+      if (!(err instanceof SyncError && err.status === 0 && await idbGet(target.database))) throw err;
+    }
+    accounts.select(name);
+    returnToSchedule();
+  }),
 
   syncNow: () =>
     exclusive(async () => {
@@ -379,22 +397,36 @@ export const sync = {
     await call(s.store, 'POST', '/password', { token: s.token, json: { key, newKey } });
   },
 
-  /** 這台裝置停止同步：資料留在這台裝置 */
-  async signOut(): Promise<void> {
+  signOut: () => exclusive(async () => {
     const s = readSaved();
-    window.clearTimeout(pushTimer);
-    writeSaved(null);
-    clearDirty();
-    refreshFromSaved();
-    if (s) await call(s.store, 'POST', '/logout', { token: s.token, json: {} }).catch(() => {});
+    await flushCurrent();
+    if (s) {
+      if (isDirty()) throw new Error('還有修改未上傳，請先完成同步再登出。也可以切換門市，保留未上傳的修改。');
+      window.clearTimeout(pushTimer);
+      accounts.forget(s);
+      await idbDelete(s.database);
+      await call(s.store, 'POST', '/logout', { token: s.token, json: {} }).catch(() => {});
+    } else accounts.select(null);
+    returnToSchedule();
+  }),
+
+  keepOnly: (id: number) => exclusive(async () => {
+    const s = readSaved();
+    if (!s || state.status === 'conflict' || state.status === 'remote-newer') throw new Error('請先完成同步再分開門市');
+    await importBackup(await prepareStore(s.store, undefined, id));
+    markDirty();
+  }),
+
+  async restore(bytes: Uint8Array) {
+    const s = readSaved();
+    await importBackup(s ? await prepareStore(s.store, bytes) : bytes);
+    sync.markChanged();
   },
 
   /** 還原備份或回到示範資料之後：下次打開時上傳 */
   markChanged() {
     if (readSaved()) markDirty();
   },
-
-  pendingChanges: isDirty,
 };
 
 /** 改版前的雲端資料 */

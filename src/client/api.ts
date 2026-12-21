@@ -17,6 +17,7 @@ import type {
 } from '../shared/types';
 
 import { LOCAL_MODE, localRequest } from '@local';
+import { sessions, returnToSchedule, type Session } from './sessions';
 import { computeAutoPreview } from './autoCompute';
 import { settingsError } from '../shared/settings';
 
@@ -37,7 +38,8 @@ export type AutoPreview = AutoScheduleResult & {
   blank?: boolean;
 };
 
-const TOKEN_KEY = 'shift.token';
+export const serverAccounts = sessions<Session>('server');
+export const serverSession = LOCAL_MODE || typeof window === 'undefined' ? null : serverAccounts.active();
 
 export class ApiError extends Error {
   constructor(
@@ -48,17 +50,7 @@ export class ApiError extends Error {
   }
 }
 
-export const tokenStore = {
-  get: () => localStorage.getItem(TOKEN_KEY),
-  set: (t: string | null) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY)),
-};
-
-let onUnauthorized: () => void = () => {};
-export function setUnauthorizedHandler(fn: () => void) {
-  onUnauthorized = fn;
-}
-
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown, token = serverSession?.token): Promise<T> {
   if (LOCAL_MODE) {
     // 試用版：資料庫在瀏覽器裡（見 client/local）
     let r: { status: number; data: unknown };
@@ -72,7 +64,6 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const token = tokenStore.get();
   if (token) headers.Authorization = `Bearer ${token}`;
   let res: Response;
   try {
@@ -83,7 +74,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    if (res.status === 401 && method !== 'GET' && !path.startsWith('/auth/')) onUnauthorized();
+    if (res.status === 401 && serverSession && !path.startsWith('/auth/')) {
+      serverAccounts.forget(serverSession);
+      returnToSchedule();
+    }
     throw new ApiError(res.status, data.error ?? `發生錯誤（${res.status}）`);
   }
   return data as T;
@@ -120,7 +114,33 @@ export const api = {
     computeIn = r.compute === 'client' ? 'client' : 'server';
     return r;
   },
-  login: (password: string) => request<{ token: string | null }>('POST', '/auth/login', { password }),
+  options: () => request<{ adminRequired: boolean; publicStores: string[] }>('GET', '/auth/options'),
+  async login(name: string, password: string, create = false, adminPassword?: string) {
+    const s = await request<Session>('POST', '/auth/login', { name, password, create, adminPassword });
+    serverAccounts.save(s);
+    serverAccounts.select(s.store);
+    returnToSchedule();
+  },
+  async switchTo(name: string) {
+    const s = serverAccounts.read(name);
+    if (!s || !(await request<{ canEdit: boolean }>('GET', '/auth/status', undefined, s.token)).canEdit) {
+      if (s) serverAccounts.forget(s);
+      throw new ApiError(401, '登入已失效，請輸入密碼');
+    }
+    serverAccounts.select(name);
+    returnToSchedule();
+  },
+  changePassword: (old: string, next: string) => request<void>('POST', '/auth/password', { old, next }),
+  async logout() {
+    if (serverSession) {
+      try {
+        await request('POST', '/auth/logout');
+      } finally {
+        serverAccounts.forget(serverSession);
+        returnToSchedule();
+      }
+    }
+  },
 
   stores: () => request<Store[]>('GET', '/stores'),
   createStore: (name: string, settings?: StoreSettings) => request<Store>('POST', '/stores', { name, settings }),

@@ -5,20 +5,10 @@
 import type { Database, SqlJsStatic, SqlValue } from 'sql.js';
 import { createRepo, initDatabase } from '../../server/db';
 import { createRoutes, HttpError } from '../../server/routes';
+import { defaultSettings } from '../../shared/types';
 import { seedIfEmpty } from '../../server/seed';
 import { ShimResponse, type ShimRouter } from './express-shim';
 import { wrapSqlJs } from './sqljs';
-
-type Auth = Parameters<typeof createRoutes>[1];
-
-/** 試用版只有自己一個人用，不需要登入 */
-const openAuth = {
-  enabled: false,
-  issueToken: () => '',
-  checkPassword: () => false,
-  canEdit: () => true,
-  requireEditor: (_req: unknown, _res: unknown, next: () => void) => next(),
-} as unknown as Auth;
 
 export interface LocalResponse {
   status: number;
@@ -57,7 +47,7 @@ export function createLocalBackend(SQL: SqlJsStatic, bytes: Uint8Array | null): 
     seedIfEmpty(repo, true);
     raw?.close();
     raw = next;
-    router = createRoutes(repo, openAuth) as unknown as ShimRouter;
+    router = createRoutes(repo, null) as unknown as ShimRouter;
   }
 
   open(bytes);
@@ -129,5 +119,28 @@ export function buildFromTables(SQL: SqlJsStatic, tables: Record<string, Record<
     return db.export();
   } finally {
     db.close();
+  }
+}
+
+/** 用獨立連線建立空店或抽出舊備份中的單一門市，不修改來源資料。 */
+export function singleStore(SQL: SqlJsStatic, name: string, bytes?: Uint8Array, storeId?: number) {
+  const raw = new SQL.Database(bytes);
+  try {
+    if (bytes && !raw.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stores'").length) {
+      throw new InvalidBackupError('這不是排班系統的備份檔');
+    }
+    // 伺服器備份可能含登入資料，不應複製到雲端門市。
+    raw.exec('DROP TABLE IF EXISTS store_sessions; DROP TABLE IF EXISTS store_logins;');
+    const repo = createRepo(initDatabase(wrapSqlJs(raw)));
+    if (!bytes) repo.createStore(name, defaultSettings());
+    const stores = repo.listStores();
+    const keep = storeId === undefined && stores.length === 1 ? stores[0] : stores.find(s => s.id === storeId);
+    if (!keep) throw new InvalidBackupError('請先選擇要搬移的門市');
+    for (const s of stores) if (s.id !== keep.id) repo.deleteStore(s.id);
+    repo.updateStore(keep.id, name, keep.settings);
+    raw.exec('VACUUM');
+    return raw.export();
+  } finally {
+    raw.close();
   }
 }

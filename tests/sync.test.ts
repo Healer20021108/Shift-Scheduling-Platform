@@ -213,3 +213,23 @@ describe('搬移改版前的雲端資料', () => {
     expect(() => buildFromTables(SQL, { employees: [] })).toThrow('沒有門市資料');
   });
 });
+
+describe('一個雲端登入只對應一間門市', () => {
+  it('新門市從空白開始，舊版多店備份只複製選擇的門市，來源保持不變', async () => {
+    const { singleStore } = await import('../src/client/local/backend');
+    const original = createLocalBackend(SQL, singleStore(SQL, '東店'));
+    expect((await original.handle('GET', '/stores/1/employees')).data).toEqual([]);
+    await original.handle('POST', '/stores/1/employees', { nameZh: '甲' });
+    await original.handle('POST', '/stores', { name: '西店' });
+    await original.handle('POST', '/stores/2/employees', { nameZh: '乙' });
+    const bytes = original.exportBytes();
+    expect(() => singleStore(SQL, '新店', bytes)).toThrow('選擇');
+    const extracted = singleStore(SQL, '新店', bytes, 2);
+    const raw = new SQL.Database(extracted);
+    expect(raw.exec('SELECT name FROM stores')[0].values).toEqual([['新店']]);
+    expect(raw.exec('SELECT name_zh FROM employees')[0].values).toEqual([['乙']]);
+    raw.close();
+    expect((await original.handle('GET', '/stores')).data).toHaveLength(2);
+    expect((await original.handle('GET', '/stores/1/employees')).data).toHaveLength(1);
+  });
+});
